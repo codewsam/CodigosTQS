@@ -320,6 +320,8 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
          "Converte bolinhas de viga e laje mantendo a orientação original, puxa seta quando necessário e resolve sobreposições."),
         ("mudanca_secao_pilares", "Mudança de Seção Pilares", "Quadro lateral ampliado 1:25",
          "Detecta pilares com redução de seção, agrupa iguais e desenha o quadro lateral ampliado em escala 1:25."),
+        ("pilares_poligonais", "Pilares Poligonais", "Detalhe construtivo e cotas do CG",
+         "Detecta pilares poligonais (L, U, T, etc.) com ponto de CG (Nível 242), copia para a lateral em quadro organizado e cota todas as faces."),
         ("criar_cotas", "Criar Cotas", "Geral, pilares, contorno e detalhes",
          "Abre o painel de cotagem para Cota de Pilar, Cota Geral em 3 camadas e Cotar Detalhe."),
     ]
@@ -535,13 +537,14 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
     lbl_nav_titulo.pack(side="left")
 
     # --- AREA PRINCIPAL DE CONTEUDO (TROCA ENTRE HOME, FORMAS E SUB-TELAS) ---
+    # --- RODAPE DO PAINEL (fixado na base para nunca ser tampado) ---
+    footer = tk.Frame(frame_painel, bg=C_BG_TOP, padx=14, pady=10)
+    footer.pack(side="bottom", fill="x")
+    tk.Frame(frame_painel, bg=C_BORDER, height=1).pack(side="bottom", fill="x")
+
+    # --- AREA DE CONTEUDO (TROCA ENTRE HOME E SUB-TELAS) ---
     content_host = tk.Frame(frame_painel, bg=C_WHITE)
     content_host.pack(fill="both", expand=True)
-
-    # --- RODAPE DO PAINEL ---
-    tk.Frame(frame_painel, bg=C_BORDER, height=1).pack(fill="x")
-    footer = tk.Frame(frame_painel, bg=C_BG_TOP, padx=14, pady=10)
-    footer.pack(fill="x")
 
     lbl_status = tk.Label(
         footer, text="Ediglanthio Samuel Araujo Brandão", bg=C_BG_TOP, fg=C_SUBTLE,
@@ -971,7 +974,7 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
             sw = root.winfo_screenwidth()
             sh = root.winfo_screenheight()
             if estado["expandido"]:
-                w, h = PANEL_W, min(650, sh - 120)
+                w, h = PANEL_W, min(780, sh - 120)
                 x, y = sw - w - 12, (sh - h) // 2
             else:
                 w, h = TAB_W, TAB_H
@@ -1038,7 +1041,7 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         eag_h = max(300, b - t)
         if estado["expandido"]:
             w = PANEL_W
-            h = max(530, min(670, eag_h - 140))
+            h = max(560, min(780, eag_h - 150))
             x = r - w - 10
             y = t + 104
         else:
