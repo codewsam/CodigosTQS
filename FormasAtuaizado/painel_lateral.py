@@ -5,9 +5,14 @@ G3 PLUGINS - PAINEL LATERAL RECOLHIVEL (TQS EAG)
 ================================================================================
 Painel flutuante sem borda acoplado a borda direita da janela do TQS EAG:
   - Recolhido: abinha vertical discreta ("G3") na borda direita do EAG.
-  - Expandido: painel lateral moderno (tema azul claro e branco) com abas
-    "Ferramentas" e "Tabelas", selecao multipla e execucao direta no EAG aberto
-    sem travar zoom/pan/edicao do desenho.
+  - Expandido: Central completa do G3 Plugins (tema azul claro e branco) com
+    navegacao por categorias:
+      * Formas (com abas Ferramentas / Tabelas e selecao multipla)
+      * Escadas (Desenhar Escada, Armar Escada)
+      * Armacao de Laje (Horizontal, Vertical, Capitel, Furos)
+      * Armacao de Puncao (Copiar Pilar, Transportar / Colar Pilar)
+      * Arredondar Valor Cota (atalho direto)
+      * Como Usar (manual interativo)
 Usa apenas biblioteca padrao do Python (tkinter + ctypes), sem depender de pywin32.
 ================================================================================
 """
@@ -19,6 +24,7 @@ import shutil
 import ctypes
 import traceback
 import subprocess
+import unicodedata
 from ctypes import wintypes
 
 TEMP_DIR = os.environ.get("TEMP", os.path.dirname(os.path.abspath(__file__)))
@@ -86,6 +92,12 @@ def _log(msg):
         pass
 
 
+def _norm_txt(txt):
+    s = (txt or "").replace("&", "").strip().lower()
+    s = unicodedata.normalize("NFKD", s)
+    return "".join(ch for ch in s if not unicodedata.combining(ch))
+
+
 def _get_window_text(hwnd):
     if not hwnd:
         return ""
@@ -125,7 +137,7 @@ def _processo_vivo(pid):
         exit_code = ctypes.c_ulong(0)
         ok = _kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
         _kernel32.CloseHandle(handle)
-        return bool(ok and exit_code.value == 259)  # STILL_ACTIVE
+        return bool(ok and exit_code.value == 259)
     except Exception:
         return False
 
@@ -244,23 +256,22 @@ def cmd_toggle_painel_lateral(eag, tqsjan):
 
 
 # ==============================================================================
-# INTERFACE DO PAINEL LATERAL (PROCESSO DETACHED EM SEGUNDO PLANO)
+# DISPATCH DE COMANDOS PARA O MENU 'G3 PLUGINS' DO TQS EAG
 # ==============================================================================
-def _encontrar_menu_id_formas(hwnd_eag):
-    """Localiza o ID Win32 do item 'Formas' dentro do menu 'G3 Plugins' do EAG."""
+def _encontrar_menu_id(hwnd_eag, nome_item):
+    """Localiza o ID Win32 de qualquer item dentro da arvore do menu 'G3 Plugins'."""
     hmenu = _user32.GetMenu(hwnd_eag)
     if not hmenu:
         return None
 
-    def _limpar(txt):
-        return (txt or "").replace("&", "").strip().lower()
+    alvo = _norm_txt(nome_item)
 
     def _buscar_sub(menu_h, em_g3=False):
         cnt = _user32.GetMenuItemCount(menu_h)
         if cnt <= 0:
             return None
         for i in range(cnt):
-            s = _limpar(_get_menu_string(menu_h, i))
+            s = _norm_txt(_get_menu_string(menu_h, i))
             sub = _user32.GetSubMenu(menu_h, i)
             if sub:
                 prox_g3 = em_g3 or ("g3" in s)
@@ -268,7 +279,7 @@ def _encontrar_menu_id_formas(hwnd_eag):
                 if achou is not None:
                     return achou
             else:
-                if em_g3 and s == "formas":
+                if em_g3 and s == alvo:
                     mid = _user32.GetMenuItemID(menu_h, i)
                     if mid and mid != 0xFFFFFFFF:
                         return int(mid)
@@ -288,6 +299,9 @@ def _extrair_nome_desenho(titulo_eag):
     return titulo_eag
 
 
+# ==============================================================================
+# INTERFACE DO PAINEL LATERAL (HOME G3 PLUGINS + SUB-TELAS)
+# ==============================================================================
 def executar_daemon(hwnd_inicial=0, modo_preview=False):
     import tkinter as tk
 
@@ -297,7 +311,7 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
     except Exception:
         pass
 
-    ORDEM_FERRAMENTAS = [
+    ORDEM_FORMAS = [
         ("linha_de_corte", "Linha de Corte", "Conecta marcadores de corte",
          "Conecta automaticamente os pares de marcadores ($CORTEA) ou permite traçar por 2 pontos."),
         ("corrigir_vazios", "Corrigir Vazio e Indicador", "Vazios, indicadores de laje e shafts",
@@ -309,6 +323,40 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         ("criar_cotas", "Criar Cotas", "Geral, pilares, contorno e detalhes",
          "Abre o painel de cotagem para Cota de Pilar, Cota Geral em 3 camadas e Cotar Detalhe."),
     ]
+
+    SUBMENUS_SIMPLES = {
+        "escadas": (
+            "Escadas",
+            [
+                ("Desenhar Escada", "Desenhar Escada", "Corte, planta baixa e 1º lance",
+                 "Gera a geometria completa da escada em corte, planta baixa com cotas e corte do 1º lance."),
+                ("Armar Escada", "Armar Escada", "Armação com ferros inteligentes",
+                 "Lança armadura longitudinal e de distribuição com SmartRebar no corte e na planta da escada."),
+            ],
+        ),
+        "lajes": (
+            "Armação de Laje",
+            [
+                ("Armar Laje (Horizontal)", "Armar Laje (Horizontal)", "Faixas horizontais na laje",
+                 "Lança automaticamente faixas horizontais de armadura positiva ou negativa na laje."),
+                ("Armar Laje (Vertical)", "Armar Laje (Vertical)", "Faixas verticais na laje",
+                 "Lança automaticamente faixas verticais de armadura positiva ou negativa na laje."),
+                ("Armar Capitel", "Armar Capitel", "Reforço sobre pilares/capitéis",
+                 "Gera as malhas de reforço superior e inferior sobre capitéis de lajes lisas ou cogumelo."),
+                ("Armar Furos", "Armar Furos", "Reforço de borda em aberturas",
+                 "Cria barras diagonais e paralelas de reforço em aberturas e furos de instalações."),
+            ],
+        ),
+        "puncao": (
+            "Armação de Punção",
+            [
+                ("Copiar Pilar da Planta", "Copiar Pilar da Planta", "Captura pilar na fôrma",
+                 "Copia a geometria e coordenadas do pilar diretamente da planta de fôrmas."),
+                ("Transportar / Colar Pilar", "Transportar / Colar Pilar", "Cola no desenho de punção",
+                 "Insere o pilar copiado no desenho de detalhamento com perímetro crítico para conectores."),
+            ],
+        ),
+    }
 
     # Paleta Azul Claro & Branco
     C_BG_TOP = "#e6f2ff"
@@ -327,8 +375,8 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
     C_SUBTLE = "#64748b"
 
     TAB_W = 36
-    TAB_H = 124
-    PANEL_W = 348
+    TAB_H = 128
+    PANEL_W = 352
 
     root = tk.Tk()
     root.overrideredirect(True)
@@ -336,8 +384,9 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
     root.configure(bg=C_BORDER)
 
     estado = {
-        "expandido": True,  # Ja abre expandido ao ativar para feedback imediato!
-        "aba": "ferramentas",
+        "expandido": True,
+        "tela": "home",          # home | formas | escadas | lajes | puncao
+        "aba_formas": "ferramentas",
         "selecionadas": {},
         "hwnd_eag": hwnd_inicial,
         "visivel": True,
@@ -381,7 +430,7 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
     lbl_g3.pack(pady=(2, 4))
 
     lbl_sub_aba = tk.Label(
-        frame_aba, text="F\nO\nR\nM\nA", bg=C_ACCENT, fg="#bfdbfe",
+        frame_aba, text="P\nL\nU\nG\nI\nN", bg=C_ACCENT, fg="#bfdbfe",
         font=("Segoe UI", 7, "bold"), justify="center", cursor="hand2"
     )
     lbl_sub_aba.pack(pady=(0, 8))
@@ -433,7 +482,7 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         font=("Segoe UI", 12, "bold"), anchor="w"
     ).pack(fill="x")
     lbl_dwg = tk.Label(
-        tit_box, text="Fôrmas • TQS EAG", bg=C_BG_TOP, fg=C_ACCENT,
+        tit_box, text="G3 Plugins • TQS EAG", bg=C_BG_TOP, fg=C_ACCENT,
         font=("Segoe UI", 8), anchor="w"
     )
     lbl_dwg.pack(fill="x")
@@ -470,223 +519,24 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
     )
     btn_x.pack(side="left")
 
-    # --- ABAS ESTILO PASTA (FERRAMENTAS / TABELAS) ---
-    tab_rail = tk.Frame(frame_painel, bg=C_BG_TAB_RAIL, padx=12, pady=0)
-    tab_rail.pack(fill="x")
-    tk.Frame(tab_rail, bg=C_BG_TAB_RAIL, height=8).pack(fill="x")
-
-    tabs_inner = tk.Frame(tab_rail, bg=C_BG_TAB_RAIL)
-    tabs_inner.pack(fill="x")
-
-    btn_tab_f = tk.Button(
-        tabs_inner, text="Ferramentas", relief="flat", bd=0,
-        font=("Segoe UI", 10, "bold"), padx=14, pady=6, cursor="hand2"
-    )
-    btn_tab_f.pack(side="left", padx=(0, 4))
-
-    btn_tab_t = tk.Button(
-        tabs_inner, text="Tabelas", relief="flat", bd=0,
-        font=("Segoe UI", 10, "bold"), padx=14, pady=6, cursor="hand2"
-    )
-    btn_tab_t.pack(side="left")
-
-    tk.Frame(frame_painel, bg=C_BORDER, height=1).pack(fill="x")
-
-    # --- CORPO DAS ABAS ---
-    body_wrap = tk.Frame(frame_painel, bg=C_WHITE)
-    body_wrap.pack(fill="both", expand=True, padx=14, pady=(10, 8))
-
-    pane_ferr = tk.Frame(body_wrap, bg=C_WHITE)
-    pane_tabs = tk.Frame(body_wrap, bg=C_WHITE)
-
-    top_row = tk.Frame(pane_ferr, bg=C_WHITE)
-    top_row.pack(fill="x", pady=(0, 8))
-    tk.Label(
-        top_row, text="SELECIONE 1 OU MAIS OPÇÕES", bg=C_WHITE, fg=C_SUBTLE,
-        font=("Segoe UI", 8, "bold")
-    ).pack(side="left")
-    btn_all = tk.Button(
-        top_row, text="Selecionar tudo", bg=C_WHITE, fg=C_ACCENT,
+    # --- BARRA DE NAVEGACAO (VOLTAR) VISIVEL NAS SUB-TELAS ---
+    nav_bar = tk.Frame(frame_painel, bg=C_BG_TAB_RAIL, padx=12, pady=6)
+    btn_voltar = tk.Button(
+        nav_bar, text="‹ Voltar", bg=C_WHITE, fg=C_ACCENT,
         activebackground=C_CARD_HOVER, activeforeground=C_ACCENT_DARK,
-        relief="flat", bd=0, font=("Segoe UI", 8, "bold"), cursor="hand2"
+        relief="flat", bd=0, padx=10, pady=3, font=("Segoe UI", 9, "bold"),
+        cursor="hand2", highlightthickness=1, highlightbackground=C_BORDER
     )
-    btn_all.pack(side="right")
-
-    cards_widgets = {}
-
-    lbl_desc_titulo = None
-    lbl_desc_txt = None
-    lbl_status = None
-    btn_exec = None
-
-    def _atualizar_desc(titulo, desc):
-        lbl_desc_titulo.configure(text=titulo)
-        lbl_desc_txt.configure(text=desc)
-
-    def _atualizar_botoes():
-        n = sum(1 for k, _, _, _ in ORDEM_FERRAMENTAS if estado["selecionadas"].get(k))
-        if n == 0:
-            btn_exec.configure(text="Executar", bg="#cbd5e1", fg="#f8fafc", state="disabled")
-        else:
-            btn_exec.configure(text="Executar (%d)" % n, bg=C_ACCENT, fg=C_WHITE, state="normal")
-        btn_all.configure(text="Limpar" if n == len(ORDEM_FERRAMENTAS) else "Selecionar tudo")
-
-    def _aplicar_estilo_card(chave, hover=False):
-        sel = bool(estado["selecionadas"].get(chave))
-        w = cards_widgets[chave]
-        bg = C_CARD_SEL if sel else (C_CARD_HOVER if hover else C_CARD)
-        bd = C_BORDER_SEL if sel else ("#93c5fd" if hover else C_BORDER)
-        w["frame"].configure(bg=bg, highlightbackground=bd)
-        w["txt_box"].configure(bg=bg)
-        w["lbl_t"].configure(bg=bg)
-        w["lbl_s"].configure(bg=bg)
-        w["chk"].configure(
-            bg=C_ACCENT if sel else C_WHITE,
-            fg=C_WHITE,
-            highlightbackground=C_ACCENT if sel else "#cbd5e1",
-        )
-
-    def _toggle_card(chave, titulo, desc):
-        estado["selecionadas"][chave] = not estado["selecionadas"].get(chave, False)
-        _aplicar_estilo_card(chave)
-        _atualizar_desc(titulo, desc)
-        _atualizar_botoes()
-
-    def _toggle_todas():
-        n = sum(1 for k, _, _, _ in ORDEM_FERRAMENTAS if estado["selecionadas"].get(k))
-        marcar = (n < len(ORDEM_FERRAMENTAS))
-        for k, _, _, _ in ORDEM_FERRAMENTAS:
-            estado["selecionadas"][k] = marcar
-            _aplicar_estilo_card(k)
-        _atualizar_botoes()
-
-    btn_all.configure(command=_toggle_todas)
-
-    def _disparar_acoes(lista_acoes):
-        if not lista_acoes:
-            return
-        if modo_preview:
-            lbl_status.configure(text="Preview: " + ", ".join(lista_acoes), fg=C_ACCENT)
-            return
-
-        hwnd = estado["hwnd_eag"] or _buscar_hwnd_eag_ativo()
-        if not hwnd or not _user32.IsWindow(hwnd):
-            lbl_status.configure(text="Abra um desenho no TQS EAG primeiro.", fg="#dc2626")
-            return
-
-        menu_id = _encontrar_menu_id_formas(hwnd)
-        if not menu_id:
-            lbl_status.configure(text="Item 'Formas' nao encontrado no menu G3 Plugins.", fg="#dc2626")
-            return
-
-        try:
-            with open(FILA_FILE, "w", encoding="utf-8") as f:
-                json.dump({"acoes": lista_acoes, "ts": time.time()}, f)
-            lbl_status.configure(text="Executando %d ferramenta(s) no TQS..." % len(lista_acoes), fg=C_ACCENT)
-            root.update_idletasks()
-            try:
-                _user32.SetForegroundWindow(hwnd)
-            except Exception:
-                pass
-            _user32.PostMessageW(hwnd, _WM_COMMAND, menu_id, 0)
-            for k, _, _, _ in ORDEM_FERRAMENTAS:
-                estado["selecionadas"][k] = False
-                _aplicar_estilo_card(k)
-            _atualizar_botoes()
-        except Exception as e:
-            _log("Erro ao disparar acoes: " + traceback.format_exc())
-            lbl_status.configure(text="Erro ao disparar: %s" % str(e)[:40], fg="#dc2626")
-
-    for chave, titulo, sub, desc in ORDEM_FERRAMENTAS:
-        card = tk.Frame(
-            pane_ferr, bg=C_CARD, padx=10, pady=8, cursor="hand2",
-            highlightthickness=1, highlightbackground=C_BORDER
-        )
-        card.pack(fill="x", pady=(0, 7))
-
-        txt_box = tk.Frame(card, bg=C_CARD, cursor="hand2")
-        txt_box.pack(side="left", fill="x", expand=True)
-
-        lbl_t = tk.Label(
-            txt_box, text=titulo, bg=C_CARD, fg=C_TEXT,
-            font=("Segoe UI", 10, "bold"), anchor="w", cursor="hand2"
-        )
-        lbl_t.pack(fill="x")
-
-        lbl_s = tk.Label(
-            txt_box, text=sub, bg=C_CARD, fg=C_SUBTLE,
-            font=("Segoe UI", 8), anchor="w", cursor="hand2"
-        )
-        lbl_s.pack(fill="x")
-
-        chk = tk.Label(
-            card, text="✓", bg=C_WHITE, fg=C_WHITE,
-            font=("Segoe UI", 9, "bold"), width=2, cursor="hand2",
-            highlightthickness=1, highlightbackground="#cbd5e1"
-        )
-        chk.pack(side="right", padx=(8, 0))
-
-        cards_widgets[chave] = {
-            "frame": card, "txt_box": txt_box, "lbl_t": lbl_t, "lbl_s": lbl_s, "chk": chk
-        }
-
-        for wid in (card, txt_box, lbl_t, lbl_s, chk):
-            wid.bind("<Button-1>", lambda e, k=chave, t=titulo, d=desc: _toggle_card(k, t, d))
-            wid.bind("<Double-Button-1>", lambda e, k=chave: _disparar_acoes([k]))
-            wid.bind("<Enter>", lambda e, k=chave, t=titulo, d=desc: (_aplicar_estilo_card(k, hover=True), _atualizar_desc(t, d)))
-            wid.bind("<Leave>", lambda e, k=chave: _aplicar_estilo_card(k, hover=False))
-
-    desc_box = tk.Frame(
-        pane_ferr, bg=C_BG_TOP, padx=11, pady=9,
-        highlightthickness=1, highlightbackground=C_BORDER
+    btn_voltar.pack(side="left")
+    lbl_nav_titulo = tk.Label(
+        nav_bar, text="", bg=C_BG_TAB_RAIL, fg=C_TEXT,
+        font=("Segoe UI", 10, "bold"), padx=10
     )
-    desc_box.pack(fill="x", pady=(6, 0))
-    lbl_desc_titulo = tk.Label(
-        desc_box, text=ORDEM_FERRAMENTAS[0][1], bg=C_BG_TOP, fg=C_TEXT,
-        font=("Segoe UI", 9, "bold"), anchor="w"
-    )
-    lbl_desc_titulo.pack(fill="x")
-    lbl_desc_txt = tk.Label(
-        desc_box, text=ORDEM_FERRAMENTAS[0][3], bg=C_BG_TOP, fg=C_MUTED,
-        font=("Segoe UI", 8), anchor="w", justify="left", wraplength=292
-    )
-    lbl_desc_txt.pack(fill="x", pady=(2, 0))
+    lbl_nav_titulo.pack(side="left")
 
-    # --- ABA TABELAS (EMPTY STATE) ---
-    empty_box = tk.Frame(
-        pane_tabs, bg=C_CARD, padx=18, pady=36,
-        highlightthickness=1, highlightbackground=C_BORDER
-    )
-    empty_box.pack(fill="both", expand=True, pady=(4, 4))
-    tk.Label(
-        empty_box, text="▦", bg=C_BG_TOP, fg=C_ACCENT,
-        font=("Segoe UI", 18), width=3, pady=4
-    ).pack(pady=(24, 10))
-    tk.Label(
-        empty_box, text="Tabelas de Fôrmas", bg=C_CARD, fg=C_TEXT,
-        font=("Segoe UI", 10, "bold")
-    ).pack()
-    tk.Label(
-        empty_box, text="Espaço pronto para receber as opções de tabelas.",
-        bg=C_CARD, fg=C_SUBTLE, font=("Segoe UI", 8), wraplength=240, justify="center"
-    ).pack(pady=(4, 0))
-
-    def _trocar_aba(aba):
-        estado["aba"] = aba
-        if aba == "tabelas":
-            pane_ferr.pack_forget()
-            pane_tabs.pack(fill="both", expand=True)
-            btn_tab_f.configure(bg=C_BG_TAB_OFF, fg=C_MUTED)
-            btn_tab_t.configure(bg=C_WHITE, fg=C_ACCENT)
-        else:
-            pane_tabs.pack_forget()
-            pane_ferr.pack(fill="both", expand=True)
-            btn_tab_f.configure(bg=C_WHITE, fg=C_ACCENT)
-            btn_tab_t.configure(bg=C_BG_TAB_OFF, fg=C_MUTED)
-
-    btn_tab_f.configure(command=lambda: _trocar_aba("ferramentas"))
-    btn_tab_t.configure(command=lambda: _trocar_aba("tabelas"))
-    _trocar_aba("ferramentas")
+    # --- AREA PRINCIPAL DE CONTEUDO (TROCA ENTRE HOME, FORMAS E SUB-TELAS) ---
+    content_host = tk.Frame(frame_painel, bg=C_WHITE)
+    content_host.pack(fill="both", expand=True)
 
     # --- RODAPE DO PAINEL ---
     tk.Frame(frame_painel, bg=C_BORDER, height=1).pack(fill="x")
@@ -710,18 +560,403 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
     )
     btn_rec.pack(side="left")
 
-    def _executar_selecionadas():
-        lista = [k for k, _, _, _ in ORDEM_FERRAMENTAS if estado["selecionadas"].get(k)]
-        _disparar_acoes(lista)
-
     btn_exec = tk.Button(
-        btn_row, text="Executar", command=_executar_selecionadas,
+        btn_row, text="Executar",
         bg="#cbd5e1", fg="#f8fafc", activebackground=C_ACCENT_DARK, activeforeground=C_WHITE,
         relief="flat", bd=0, padx=18, pady=6, font=("Segoe UI", 9, "bold"), cursor="hand2",
         state="disabled"
     )
-    btn_exec.pack(side="right")
 
+    # ==========================================================================
+    # FUNCOES DE DISPARO NO EAG
+    # ==========================================================================
+    def _disparar_item_menu(nome_item, rotulo=None):
+        if modo_preview:
+            lbl_status.configure(text="Preview: %s" % (rotulo or nome_item), fg=C_ACCENT)
+            return
+
+        hwnd = estado["hwnd_eag"] or _buscar_hwnd_eag_ativo()
+        if not hwnd or not _user32.IsWindow(hwnd):
+            lbl_status.configure(text="Abra um desenho no TQS EAG primeiro.", fg="#dc2626")
+            return
+
+        menu_id = _encontrar_menu_id(hwnd, nome_item)
+        if not menu_id:
+            lbl_status.configure(text="'%s' nao encontrado no menu G3." % nome_item, fg="#dc2626")
+            return
+
+        try:
+            lbl_status.configure(text="Abrindo %s..." % (rotulo or nome_item), fg=C_ACCENT)
+            root.update_idletasks()
+            try:
+                _user32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+            _user32.PostMessageW(hwnd, _WM_COMMAND, menu_id, 0)
+        except Exception as e:
+            _log("Erro ao disparar item menu: " + traceback.format_exc())
+            lbl_status.configure(text="Erro ao disparar: %s" % str(e)[:38], fg="#dc2626")
+
+    def _disparar_acoes_formas(lista_acoes):
+        if not lista_acoes:
+            return
+        if modo_preview:
+            lbl_status.configure(text="Preview Formas: " + ", ".join(lista_acoes), fg=C_ACCENT)
+            return
+
+        hwnd = estado["hwnd_eag"] or _buscar_hwnd_eag_ativo()
+        if not hwnd or not _user32.IsWindow(hwnd):
+            lbl_status.configure(text="Abra um desenho no TQS EAG primeiro.", fg="#dc2626")
+            return
+
+        menu_id = _encontrar_menu_id(hwnd, "Formas")
+        if not menu_id:
+            lbl_status.configure(text="Item 'Formas' nao encontrado no menu G3.", fg="#dc2626")
+            return
+
+        try:
+            with open(FILA_FILE, "w", encoding="utf-8") as f:
+                json.dump({"acoes": lista_acoes, "ts": time.time()}, f)
+            lbl_status.configure(text="Executando %d ferramenta(s) no TQS..." % len(lista_acoes), fg=C_ACCENT)
+            root.update_idletasks()
+            try:
+                _user32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+            _user32.PostMessageW(hwnd, _WM_COMMAND, menu_id, 0)
+            for k, _, _, _ in ORDEM_FORMAS:
+                estado["selecionadas"][k] = False
+                _aplicar_estilo_card_formas(k)
+            _atualizar_botoes_formas()
+        except Exception as e:
+            _log("Erro ao disparar Formas: " + traceback.format_exc())
+            lbl_status.configure(text="Erro ao disparar: %s" % str(e)[:38], fg="#dc2626")
+
+    # ==========================================================================
+    # TELA 0: HOME (TODOS OS MODULOS DO G3 PLUGINS)
+    # ==========================================================================
+    view_home = tk.Frame(content_host, bg=C_WHITE, padx=14, pady=12)
+
+    tk.Label(
+        view_home, text="MÓDULOS G3 PLUGINS", bg=C_WHITE, fg=C_SUBTLE,
+        font=("Segoe UI", 8, "bold"), anchor="w"
+    ).pack(fill="x", pady=(0, 8))
+
+    ITENS_HOME = [
+        ("Fôrmas", "Cortes, cotas, vazios, inversões e pilares", "abrir", "formas"),
+        ("Escadas", "Desenhar e armar escadas (SmartRebar)", "abrir", "escadas"),
+        ("Armação de Laje", "Horizontal, vertical, capitel e furos", "abrir", "lajes"),
+        ("Armação de Punção", "Copiar e transportar pilar da planta", "abrir", "puncao"),
+        ("Arredondar Valor Cota", "Padroniza cotas reais em múltiplos de 0.5", "cmd", "Arredondar Valor Cota"),
+        ("Como Usar", "Abre o manual completo dos plugins", "cmd", "Como Usar"),
+    ]
+
+    def _criar_card_nav(parent, titulo, sub, on_click, seta="›"):
+        card = tk.Frame(
+            parent, bg=C_CARD, padx=11, pady=9, cursor="hand2",
+            highlightthickness=1, highlightbackground=C_BORDER
+        )
+        card.pack(fill="x", pady=(0, 7))
+
+        tbox = tk.Frame(card, bg=C_CARD, cursor="hand2")
+        tbox.pack(side="left", fill="x", expand=True)
+
+        lt = tk.Label(
+            tbox, text=titulo, bg=C_CARD, fg=C_TEXT,
+            font=("Segoe UI", 10, "bold"), anchor="w", cursor="hand2"
+        )
+        lt.pack(fill="x")
+
+        ls = tk.Label(
+            tbox, text=sub, bg=C_CARD, fg=C_SUBTLE,
+            font=("Segoe UI", 8), anchor="w", cursor="hand2"
+        )
+        ls.pack(fill="x")
+
+        la = tk.Label(
+            card, text=seta, bg=C_CARD, fg=C_ACCENT,
+            font=("Segoe UI", 13, "bold"), cursor="hand2", padx=4
+        )
+        la.pack(side="right")
+
+        def _set_bg(entrou):
+            bg = C_CARD_HOVER if entrou else C_CARD
+            bd = C_BORDER_SEL if entrou else C_BORDER
+            card.configure(bg=bg, highlightbackground=bd)
+            tbox.configure(bg=bg)
+            lt.configure(bg=bg)
+            ls.configure(bg=bg)
+            la.configure(bg=bg)
+
+        for w in (card, tbox, lt, ls, la):
+            w.bind("<Button-1>", lambda e: on_click())
+            w.bind("<Enter>", lambda e: _set_bg(True))
+            w.bind("<Leave>", lambda e: _set_bg(False))
+        return card
+
+    for tit_h, sub_h, tipo_h, alvo_h in ITENS_HOME:
+        if tipo_h == "abrir":
+            _criar_card_nav(view_home, tit_h, sub_h, lambda dest=alvo_h: _navegar(dest), seta="›")
+        else:
+            _criar_card_nav(view_home, tit_h, sub_h, lambda nm=alvo_h, rt=tit_h: _disparar_item_menu(nm, rt), seta="▸")
+
+    # ==========================================================================
+    # TELA 1: FORMAS (COM ABAS FERRAMENTAS / TABELAS E SELECAO MULTIPLA)
+    # ==========================================================================
+    view_formas = tk.Frame(content_host, bg=C_WHITE)
+
+    tab_rail = tk.Frame(view_formas, bg=C_BG_TAB_RAIL, padx=12, pady=0)
+    tab_rail.pack(fill="x")
+    tk.Frame(tab_rail, bg=C_BG_TAB_RAIL, height=4).pack(fill="x")
+
+    tabs_inner = tk.Frame(tab_rail, bg=C_BG_TAB_RAIL)
+    tabs_inner.pack(fill="x")
+
+    btn_tab_f = tk.Button(
+        tabs_inner, text="Ferramentas", relief="flat", bd=0,
+        font=("Segoe UI", 10, "bold"), padx=14, pady=6, cursor="hand2"
+    )
+    btn_tab_f.pack(side="left", padx=(0, 4))
+
+    btn_tab_t = tk.Button(
+        tabs_inner, text="Tabelas", relief="flat", bd=0,
+        font=("Segoe UI", 10, "bold"), padx=14, pady=6, cursor="hand2"
+    )
+    btn_tab_t.pack(side="left")
+
+    tk.Frame(view_formas, bg=C_BORDER, height=1).pack(fill="x")
+
+    formas_body = tk.Frame(view_formas, bg=C_WHITE)
+    formas_body.pack(fill="both", expand=True, padx=14, pady=(10, 8))
+
+    pane_ferr = tk.Frame(formas_body, bg=C_WHITE)
+    pane_tabs = tk.Frame(formas_body, bg=C_WHITE)
+
+    top_row = tk.Frame(pane_ferr, bg=C_WHITE)
+    top_row.pack(fill="x", pady=(0, 8))
+    tk.Label(
+        top_row, text="SELECIONE 1 OU MAIS OPÇÕES", bg=C_WHITE, fg=C_SUBTLE,
+        font=("Segoe UI", 8, "bold")
+    ).pack(side="left")
+    btn_all = tk.Button(
+        top_row, text="Selecionar tudo", bg=C_WHITE, fg=C_ACCENT,
+        activebackground=C_CARD_HOVER, activeforeground=C_ACCENT_DARK,
+        relief="flat", bd=0, font=("Segoe UI", 8, "bold"), cursor="hand2"
+    )
+    btn_all.pack(side="right")
+
+    cards_formas = {}
+
+    def _atualizar_desc_formas(titulo, desc):
+        lbl_desc_titulo.configure(text=titulo)
+        lbl_desc_txt.configure(text=desc)
+
+    def _atualizar_botoes_formas():
+        n = sum(1 for k, _, _, _ in ORDEM_FORMAS if estado["selecionadas"].get(k))
+        if n == 0:
+            btn_exec.configure(text="Executar", bg="#cbd5e1", fg="#f8fafc", state="disabled")
+        else:
+            btn_exec.configure(text="Executar (%d)" % n, bg=C_ACCENT, fg=C_WHITE, state="normal")
+        btn_all.configure(text="Limpar" if n == len(ORDEM_FORMAS) else "Selecionar tudo")
+
+    def _aplicar_estilo_card_formas(chave, hover=False):
+        sel = bool(estado["selecionadas"].get(chave))
+        w = cards_formas[chave]
+        bg = C_CARD_SEL if sel else (C_CARD_HOVER if hover else C_CARD)
+        bd = C_BORDER_SEL if sel else ("#93c5fd" if hover else C_BORDER)
+        w["frame"].configure(bg=bg, highlightbackground=bd)
+        w["txt_box"].configure(bg=bg)
+        w["lbl_t"].configure(bg=bg)
+        w["lbl_s"].configure(bg=bg)
+        w["chk"].configure(
+            bg=C_ACCENT if sel else C_WHITE,
+            fg=C_WHITE,
+            highlightbackground=C_ACCENT if sel else "#cbd5e1",
+        )
+
+    def _toggle_card_formas(chave, titulo, desc):
+        estado["selecionadas"][chave] = not estado["selecionadas"].get(chave, False)
+        _aplicar_estilo_card_formas(chave)
+        _atualizar_desc_formas(titulo, desc)
+        _atualizar_botoes_formas()
+
+    def _toggle_todas_formas():
+        n = sum(1 for k, _, _, _ in ORDEM_FORMAS if estado["selecionadas"].get(k))
+        marcar = (n < len(ORDEM_FORMAS))
+        for k, _, _, _ in ORDEM_FORMAS:
+            estado["selecionadas"][k] = marcar
+            _aplicar_estilo_card_formas(k)
+        _atualizar_botoes_formas()
+
+    btn_all.configure(command=_toggle_todas_formas)
+
+    for chave, titulo, sub, desc in ORDEM_FORMAS:
+        card = tk.Frame(
+            pane_ferr, bg=C_CARD, padx=10, pady=7, cursor="hand2",
+            highlightthickness=1, highlightbackground=C_BORDER
+        )
+        card.pack(fill="x", pady=(0, 6))
+
+        txt_box = tk.Frame(card, bg=C_CARD, cursor="hand2")
+        txt_box.pack(side="left", fill="x", expand=True)
+
+        lbl_t = tk.Label(
+            txt_box, text=titulo, bg=C_CARD, fg=C_TEXT,
+            font=("Segoe UI", 10, "bold"), anchor="w", cursor="hand2"
+        )
+        lbl_t.pack(fill="x")
+
+        lbl_s = tk.Label(
+            txt_box, text=sub, bg=C_CARD, fg=C_SUBTLE,
+            font=("Segoe UI", 8), anchor="w", cursor="hand2"
+        )
+        lbl_s.pack(fill="x")
+
+        chk = tk.Label(
+            card, text="✓", bg=C_WHITE, fg=C_WHITE,
+            font=("Segoe UI", 9, "bold"), width=2, cursor="hand2",
+            highlightthickness=1, highlightbackground="#cbd5e1"
+        )
+        chk.pack(side="right", padx=(8, 0))
+
+        cards_formas[chave] = {
+            "frame": card, "txt_box": txt_box, "lbl_t": lbl_t, "lbl_s": lbl_s, "chk": chk
+        }
+
+        for wid in (card, txt_box, lbl_t, lbl_s, chk):
+            wid.bind("<Button-1>", lambda e, k=chave, t=titulo, d=desc: _toggle_card_formas(k, t, d))
+            wid.bind("<Double-Button-1>", lambda e, k=chave: _disparar_acoes_formas([k]))
+            wid.bind("<Enter>", lambda e, k=chave, t=titulo, d=desc: (_aplicar_estilo_card_formas(k, hover=True), _atualizar_desc_formas(t, d)))
+            wid.bind("<Leave>", lambda e, k=chave: _aplicar_estilo_card_formas(k, hover=False))
+
+    desc_box = tk.Frame(
+        pane_ferr, bg=C_BG_TOP, padx=11, pady=8,
+        highlightthickness=1, highlightbackground=C_BORDER
+    )
+    desc_box.pack(fill="x", pady=(4, 0))
+    lbl_desc_titulo = tk.Label(
+        desc_box, text=ORDEM_FORMAS[0][1], bg=C_BG_TOP, fg=C_TEXT,
+        font=("Segoe UI", 9, "bold"), anchor="w"
+    )
+    lbl_desc_titulo.pack(fill="x")
+    lbl_desc_txt = tk.Label(
+        desc_box, text=ORDEM_FORMAS[0][3], bg=C_BG_TOP, fg=C_MUTED,
+        font=("Segoe UI", 8), anchor="w", justify="left", wraplength=296
+    )
+    lbl_desc_txt.pack(fill="x", pady=(2, 0))
+
+    empty_box = tk.Frame(
+        pane_tabs, bg=C_CARD, padx=18, pady=36,
+        highlightthickness=1, highlightbackground=C_BORDER
+    )
+    empty_box.pack(fill="both", expand=True, pady=(4, 4))
+    tk.Label(
+        empty_box, text="▦", bg=C_BG_TOP, fg=C_ACCENT,
+        font=("Segoe UI", 18), width=3, pady=4
+    ).pack(pady=(24, 10))
+    tk.Label(
+        empty_box, text="Tabelas de Fôrmas", bg=C_CARD, fg=C_TEXT,
+        font=("Segoe UI", 10, "bold")
+    ).pack()
+    tk.Label(
+        empty_box, text="Espaço pronto para receber as opções de tabelas.",
+        bg=C_CARD, fg=C_SUBTLE, font=("Segoe UI", 8), wraplength=240, justify="center"
+    ).pack(pady=(4, 0))
+
+    def _trocar_aba_formas(aba):
+        estado["aba_formas"] = aba
+        if aba == "tabelas":
+            pane_ferr.pack_forget()
+            pane_tabs.pack(fill="both", expand=True)
+            btn_tab_f.configure(bg=C_BG_TAB_OFF, fg=C_MUTED)
+            btn_tab_t.configure(bg=C_WHITE, fg=C_ACCENT)
+        else:
+            pane_tabs.pack_forget()
+            pane_ferr.pack(fill="both", expand=True)
+            btn_tab_f.configure(bg=C_WHITE, fg=C_ACCENT)
+            btn_tab_t.configure(bg=C_BG_TAB_OFF, fg=C_MUTED)
+
+    btn_tab_f.configure(command=lambda: _trocar_aba_formas("ferramentas"))
+    btn_tab_t.configure(command=lambda: _trocar_aba_formas("tabelas"))
+    _trocar_aba_formas("ferramentas")
+
+    def _executar_selecionadas_formas():
+        lista = [k for k, _, _, _ in ORDEM_FORMAS if estado["selecionadas"].get(k)]
+        _disparar_acoes_formas(lista)
+
+    btn_exec.configure(command=_executar_selecionadas_formas)
+
+    # ==========================================================================
+    # TELAS 2, 3, 4: ESCADAS, LAJES E PUNCAO
+    # ==========================================================================
+    views_simples = {}
+    for chave_v, (titulo_v, itens_v) in SUBMENUS_SIMPLES.items():
+        vf = tk.Frame(content_host, bg=C_WHITE, padx=14, pady=12)
+        tk.Label(
+            vf, text="CLIQUE PARA EXECUTAR NO TQS", bg=C_WHITE, fg=C_SUBTLE,
+            font=("Segoe UI", 8, "bold"), anchor="w"
+        ).pack(fill="x", pady=(0, 8))
+
+        dbox = tk.Frame(
+            vf, bg=C_BG_TOP, padx=11, pady=9,
+            highlightthickness=1, highlightbackground=C_BORDER
+        )
+        d_tit = tk.Label(
+            dbox, text=itens_v[0][1], bg=C_BG_TOP, fg=C_TEXT,
+            font=("Segoe UI", 9, "bold"), anchor="w"
+        )
+        d_tit.pack(fill="x")
+        d_txt = tk.Label(
+            dbox, text=itens_v[0][3], bg=C_BG_TOP, fg=C_MUTED,
+            font=("Segoe UI", 8), anchor="w", justify="left", wraplength=296
+        )
+        d_txt.pack(fill="x", pady=(2, 0))
+
+        for menu_nm, rot, sub, dsc in itens_v:
+            c_w = _criar_card_nav(
+                vf, rot, sub,
+                lambda nm=menu_nm, rt=rot: _disparar_item_menu(nm, rt),
+                seta="▸"
+            )
+            for child in [c_w] + list(c_w.winfo_children()):
+                child.bind(
+                    "<Enter>",
+                    lambda e, t=rot, d=dsc, lt=d_tit, lx=d_txt: (lt.configure(text=t), lx.configure(text=d)),
+                    add="+"
+                )
+
+        dbox.pack(fill="x", pady=(10, 0))
+        views_simples[chave_v] = (titulo_v, vf)
+
+    # ==========================================================================
+    # NAVEGACAO ENTRE TELAS
+    # ==========================================================================
+    todas_views = {"home": ("G3 Plugins", view_home), "formas": ("Fôrmas", view_formas)}
+    todas_views.update(views_simples)
+
+    def _navegar(tela):
+        estado["tela"] = tela
+        for _, v in todas_views.values():
+            v.pack_forget()
+        nav_bar.pack_forget()
+        btn_exec.pack_forget()
+
+        titulo_t, view_alvo = todas_views[tela]
+        if tela != "home":
+            lbl_nav_titulo.configure(text=titulo_t)
+            nav_bar.pack(fill="x", before=content_host)
+        view_alvo.pack(fill="both", expand=True)
+
+        if tela == "formas":
+            btn_exec.pack(side="right")
+            _atualizar_botoes_formas()
+
+    btn_voltar.configure(command=lambda: _navegar("home"))
+    _navegar("home")
+
+    # ==========================================================================
+    # CONTROLE DE MODO (ABINHA vs EXPANDIDO) E RASTREAMENTO DO EAG
+    # ==========================================================================
     def _render_modo():
         if estado["expandido"]:
             frame_aba.pack_forget()
@@ -736,7 +971,7 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
             sw = root.winfo_screenwidth()
             sh = root.winfo_screenheight()
             if estado["expandido"]:
-                w, h = PANEL_W, min(640, sh - 120)
+                w, h = PANEL_W, min(650, sh - 120)
                 x, y = sw - w - 12, (sh - h) // 2
             else:
                 w, h = TAB_W, TAB_H
@@ -794,7 +1029,7 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         nm_dwg = _extrair_nome_desenho(tit)
         if nm_dwg != estado["ultimo_dwg"]:
             estado["ultimo_dwg"] = nm_dwg
-            lbl_dwg.configure(text="Fôrmas • %s" % nm_dwg)
+            lbl_dwg.configure(text="G3 Plugins • %s" % nm_dwg)
 
         rc = _get_window_rect(hwnd)
         if not rc:
@@ -803,9 +1038,9 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         eag_h = max(300, b - t)
         if estado["expandido"]:
             w = PANEL_W
-            h = max(510, min(650, eag_h - 150))
+            h = max(530, min(670, eag_h - 140))
             x = r - w - 10
-            y = t + 108
+            y = t + 104
         else:
             w = TAB_W
             h = TAB_H
