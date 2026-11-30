@@ -1,0 +1,848 @@
+# -*- coding: utf-8 -*-
+"""
+================================================================================
+G3 PLUGINS - PAINEL LATERAL RECOLHIVEL (TQS EAG)
+================================================================================
+Painel flutuante sem borda acoplado a borda direita da janela do TQS EAG:
+  - Recolhido: abinha vertical discreta ("G3") na borda direita do EAG.
+  - Expandido: painel lateral moderno (tema azul claro e branco) com abas
+    "Ferramentas" e "Tabelas", selecao multipla e execucao direta no EAG aberto
+    sem travar zoom/pan/edicao do desenho.
+Usa apenas biblioteca padrao do Python (tkinter + ctypes), sem depender de pywin32.
+================================================================================
+"""
+import os
+import sys
+import json
+import time
+import shutil
+import ctypes
+import traceback
+import subprocess
+from ctypes import wintypes
+
+TEMP_DIR = os.environ.get("TEMP", os.path.dirname(os.path.abspath(__file__)))
+PID_FILE = os.path.join(TEMP_DIR, "g3_painel_lateral.pid")
+STOP_FILE = os.path.join(TEMP_DIR, "g3_painel_lateral.stop")
+FILA_FILE = os.path.join(TEMP_DIR, "g3_formas_fila.json")
+LOG_FILE = os.path.join(TEMP_DIR, "g3_painel_lateral.log")
+
+# ==============================================================================
+# WIN32 HELPERS VIA CTYPES (64-BIT SAFE, ZERO DEPENDENCIA DE PYWIN32)
+# ==============================================================================
+_user32 = ctypes.windll.user32
+_kernel32 = ctypes.windll.kernel32
+
+_WM_COMMAND = 0x0111
+_MF_BYPOSITION = 0x00000400
+_GA_ROOTOWNER = 3
+_GW_OWNER = 4
+
+_EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+_user32.EnumWindows.argtypes = [_EnumWindowsProc, wintypes.LPARAM]
+_user32.EnumWindows.restype = wintypes.BOOL
+_user32.IsWindow.argtypes = [wintypes.HWND]
+_user32.IsWindow.restype = wintypes.BOOL
+_user32.IsWindowVisible.argtypes = [wintypes.HWND]
+_user32.IsWindowVisible.restype = wintypes.BOOL
+_user32.IsIconic.argtypes = [wintypes.HWND]
+_user32.IsIconic.restype = wintypes.BOOL
+_user32.GetForegroundWindow.argtypes = []
+_user32.GetForegroundWindow.restype = wintypes.HWND
+_user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+_user32.SetForegroundWindow.restype = wintypes.BOOL
+_user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+_user32.GetWindowTextLengthW.restype = ctypes.c_int
+_user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+_user32.GetWindowTextW.restype = ctypes.c_int
+_user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+_user32.GetWindowRect.restype = wintypes.BOOL
+_user32.GetParent.argtypes = [wintypes.HWND]
+_user32.GetParent.restype = wintypes.HWND
+_user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
+_user32.GetWindow.restype = wintypes.HWND
+_user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+_user32.GetAncestor.restype = wintypes.HWND
+_user32.GetMenu.argtypes = [wintypes.HWND]
+_user32.GetMenu.restype = wintypes.HMENU
+_user32.GetMenuItemCount.argtypes = [wintypes.HMENU]
+_user32.GetMenuItemCount.restype = ctypes.c_int
+_user32.GetSubMenu.argtypes = [wintypes.HMENU, ctypes.c_int]
+_user32.GetSubMenu.restype = wintypes.HMENU
+_user32.GetMenuItemID.argtypes = [wintypes.HMENU, ctypes.c_int]
+_user32.GetMenuItemID.restype = wintypes.UINT
+_user32.GetMenuStringW.argtypes = [wintypes.HMENU, wintypes.UINT, wintypes.LPWSTR, ctypes.c_int, wintypes.UINT]
+_user32.GetMenuStringW.restype = ctypes.c_int
+_user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+_user32.PostMessageW.restype = wintypes.BOOL
+
+
+def _log(msg):
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write("[%s] %s\n" % (time.strftime("%H:%M:%S"), msg))
+    except Exception:
+        pass
+
+
+def _get_window_text(hwnd):
+    if not hwnd:
+        return ""
+    n = _user32.GetWindowTextLengthW(hwnd)
+    if n <= 0:
+        return ""
+    buf = ctypes.create_unicode_buffer(n + 1)
+    _user32.GetWindowTextW(hwnd, buf, n + 1)
+    return buf.value
+
+
+def _get_window_rect(hwnd):
+    rc = wintypes.RECT()
+    if _user32.GetWindowRect(hwnd, ctypes.byref(rc)):
+        return (rc.left, rc.top, rc.right, rc.bottom)
+    return None
+
+
+def _get_menu_string(hmenu, pos):
+    buf = ctypes.create_unicode_buffer(256)
+    _user32.GetMenuStringW(hmenu, pos, buf, 256, _MF_BYPOSITION)
+    return buf.value
+
+
+def _processo_vivo(pid):
+    try:
+        pid = int(pid)
+        if pid <= 0:
+            return False
+        SYNCHRONIZE = 0x00100000
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        handle = _kernel32.OpenProcess(
+            SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, False, pid
+        )
+        if not handle:
+            return False
+        exit_code = ctypes.c_ulong(0)
+        ok = _kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code))
+        _kernel32.CloseHandle(handle)
+        return bool(ok and exit_code.value == 259)  # STILL_ACTIVE
+    except Exception:
+        return False
+
+
+def _localizar_pythonw():
+    """Encontra pythonw.exe mesmo quando chamado de dentro do Python embutido do TQS EAG."""
+    candidatos = []
+    for base in (getattr(sys, "base_prefix", ""), getattr(sys, "exec_prefix", ""), sys.prefix):
+        if base:
+            candidatos.append(os.path.join(base, "pythonw.exe"))
+            candidatos.append(os.path.join(base, "python.exe"))
+    if sys.executable and "python" in os.path.basename(sys.executable).lower():
+        dir_exe = os.path.dirname(sys.executable)
+        candidatos.append(os.path.join(dir_exe, "pythonw.exe"))
+        candidatos.append(sys.executable)
+    for nome in ("pythonw", "python"):
+        w = shutil.which(nome)
+        if w and "WindowsApps" not in w:
+            candidatos.append(w)
+    for c in candidatos:
+        if c and os.path.exists(c):
+            return c
+    return None
+
+
+def _eh_janela_eag(hwnd):
+    if not hwnd or not _user32.IsWindowVisible(hwnd):
+        return False
+    t_up = _get_window_text(hwnd).upper()
+    if not t_up:
+        return False
+    return (
+        t_up.startswith("EAG -")
+        or t_up == "EAG"
+        or "EDITOR DE APLICA" in t_up
+        or ("EAG" in t_up and "[" in t_up and "]" in t_up)
+    )
+
+
+def _buscar_hwnd_eag_ativo():
+    """Retorna o HWND da janela principal do TQS EAG (priorizando a em foco)."""
+    fg = _user32.GetForegroundWindow()
+    if _eh_janela_eag(fg):
+        return int(fg)
+    if fg:
+        root_fg = _user32.GetAncestor(fg, _GA_ROOTOWNER)
+        if _eh_janela_eag(root_fg):
+            return int(root_fg)
+
+    encontrados = []
+
+    def _cb(hwnd, _lparam):
+        if _eh_janela_eag(hwnd):
+            encontrados.append(int(hwnd))
+        return True
+
+    _user32.EnumWindows(_EnumWindowsProc(_cb), 0)
+    return encontrados[0] if encontrados else 0
+
+
+def cmd_toggle_painel_lateral(eag, tqsjan):
+    """Ativa ou desativa o Painel Lateral recolhivel na borda direita do TQS EAG."""
+    try:
+        if os.path.exists(PID_FILE):
+            try:
+                with open(PID_FILE, "r", encoding="utf-8") as f:
+                    pid_antigo = int((f.read() or "0").strip())
+            except Exception:
+                pid_antigo = 0
+
+            if _processo_vivo(pid_antigo):
+                with open(STOP_FILE, "w", encoding="utf-8") as f:
+                    f.write("stop")
+                eag.msg.Print("G3 Plugins: Painel Lateral desativado.")
+                eag.msg.PrintStatus("Painel Lateral desativado.")
+                return
+            else:
+                try:
+                    os.remove(PID_FILE)
+                except Exception:
+                    pass
+
+        if os.path.exists(STOP_FILE):
+            try:
+                os.remove(STOP_FILE)
+            except Exception:
+                pass
+
+        py_exe = _localizar_pythonw()
+        if not py_exe:
+            eag.msg.Print("G3 Plugins: Nao foi possivel localizar pythonw.exe para abrir o Painel Lateral.")
+            return
+
+        script_path = os.path.abspath(__file__)
+        hwnd_eag = _buscar_hwnd_eag_ativo()
+        cmd = [py_exe, script_path, "--daemon"]
+        if hwnd_eag:
+            cmd.extend(["--hwnd", str(hwnd_eag)])
+
+        creationflags = 0x00000008 | 0x08000000  # DETACHED_PROCESS | CREATE_NO_WINDOW
+        subprocess.Popen(
+            cmd,
+            close_fds=True,
+            creationflags=creationflags,
+            cwd=os.path.dirname(script_path),
+        )
+        eag.msg.Print("G3 Plugins: Painel Lateral ativado na borda direita!")
+        eag.msg.PrintStatus("Painel Lateral G3 ativado!")
+    except Exception as e:
+        _log("Erro em cmd_toggle_painel_lateral: " + traceback.format_exc())
+        try:
+            from TQS import TQSUtil
+            TQSUtil.ShowException(e)
+        except Exception:
+            pass
+
+
+# ==============================================================================
+# INTERFACE DO PAINEL LATERAL (PROCESSO DETACHED EM SEGUNDO PLANO)
+# ==============================================================================
+def _encontrar_menu_id_formas(hwnd_eag):
+    """Localiza o ID Win32 do item 'Formas' dentro do menu 'G3 Plugins' do EAG."""
+    hmenu = _user32.GetMenu(hwnd_eag)
+    if not hmenu:
+        return None
+
+    def _limpar(txt):
+        return (txt or "").replace("&", "").strip().lower()
+
+    def _buscar_sub(menu_h, em_g3=False):
+        cnt = _user32.GetMenuItemCount(menu_h)
+        if cnt <= 0:
+            return None
+        for i in range(cnt):
+            s = _limpar(_get_menu_string(menu_h, i))
+            sub = _user32.GetSubMenu(menu_h, i)
+            if sub:
+                prox_g3 = em_g3 or ("g3" in s)
+                achou = _buscar_sub(sub, em_g3=prox_g3)
+                if achou is not None:
+                    return achou
+            else:
+                if em_g3 and s == "formas":
+                    mid = _user32.GetMenuItemID(menu_h, i)
+                    if mid and mid != 0xFFFFFFFF:
+                        return int(mid)
+        return None
+
+    return _buscar_sub(hmenu, em_g3=False)
+
+
+def _extrair_nome_desenho(titulo_eag):
+    """Extrai o nome do DWG atual a partir do titulo da janela do EAG."""
+    if not titulo_eag:
+        return "TQS EAG"
+    if "[" in titulo_eag and "]" in titulo_eag:
+        caminho = titulo_eag.split("[", 1)[1].rsplit("]", 1)[0].strip()
+        if caminho:
+            return os.path.basename(caminho)
+    return titulo_eag
+
+
+def executar_daemon(hwnd_inicial=0, modo_preview=False):
+    import tkinter as tk
+
+    try:
+        with open(PID_FILE, "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
+    except Exception:
+        pass
+
+    ORDEM_FERRAMENTAS = [
+        ("linha_de_corte", "Linha de Corte", "Conecta marcadores de corte",
+         "Conecta automaticamente os pares de marcadores ($CORTEA) ou permite traçar por 2 pontos."),
+        ("corrigir_vazios", "Corrigir Vazio e Indicador", "Vazios, indicadores de laje e shafts",
+         "Corrige as linhas em X de vazios, remove setas de direção de laje e fecha shafts."),
+        ("inverter_e_organizar", "Inverter e Organizar", "Bolinhas e anti-sobreposição",
+         "Converte bolinhas de viga e laje mantendo a orientação original, puxa seta quando necessário e resolve sobreposições."),
+        ("mudanca_secao_pilares", "Mudança de Seção Pilares", "Quadro lateral ampliado 1:25",
+         "Detecta pilares com redução de seção, agrupa iguais e desenha o quadro lateral ampliado em escala 1:25."),
+        ("criar_cotas", "Criar Cotas", "Geral, pilares, contorno e detalhes",
+         "Abre o painel de cotagem para Cota de Pilar, Cota Geral em 3 camadas e Cotar Detalhe."),
+    ]
+
+    # Paleta Azul Claro & Branco
+    C_BG_TOP = "#e6f2ff"
+    C_BG_TAB_RAIL = "#e2effe"
+    C_BG_TAB_OFF = "#d4e7fd"
+    C_WHITE = "#ffffff"
+    C_CARD = "#f8fbff"
+    C_CARD_HOVER = "#eef6ff"
+    C_CARD_SEL = "#e6f1ff"
+    C_BORDER = "#cfe4fc"
+    C_BORDER_SEL = "#3b82f6"
+    C_ACCENT = "#2563eb"
+    C_ACCENT_DARK = "#1d4ed8"
+    C_TEXT = "#0f172a"
+    C_MUTED = "#475569"
+    C_SUBTLE = "#64748b"
+
+    TAB_W = 36
+    TAB_H = 124
+    PANEL_W = 348
+
+    root = tk.Tk()
+    root.overrideredirect(True)
+    root.attributes("-topmost", True)
+    root.configure(bg=C_BORDER)
+
+    estado = {
+        "expandido": True,  # Ja abre expandido ao ativar para feedback imediato!
+        "aba": "ferramentas",
+        "selecionadas": {},
+        "hwnd_eag": hwnd_inicial,
+        "visivel": True,
+        "ultimo_geom": None,
+        "ultimo_dwg": "",
+        "sem_eag_ticks": 0,
+    }
+
+    # Carrega logo_g3.png se existir
+    logo_img = None
+    logo_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logo_g3.png")
+    if os.path.exists(logo_path):
+        try:
+            from PIL import Image, ImageTk
+            im = Image.open(logo_path).convert("RGBA")
+            im.thumbnail((36, 36), Image.LANCZOS)
+            logo_img = ImageTk.PhotoImage(im)
+        except Exception:
+            try:
+                raw = tk.PhotoImage(file=logo_path)
+                fator = max(1, raw.width() // 36)
+                logo_img = raw.subsample(fator, fator)
+            except Exception:
+                logo_img = None
+
+    # ==========================================================================
+    # FRAME 1: ABINHA RECOLHIDA (LATERAL DIREITA)
+    # ==========================================================================
+    frame_aba = tk.Frame(root, bg=C_ACCENT, cursor="hand2")
+
+    lbl_chev = tk.Label(
+        frame_aba, text="‹", bg=C_ACCENT, fg=C_WHITE,
+        font=("Segoe UI", 14, "bold"), cursor="hand2"
+    )
+    lbl_chev.pack(pady=(12, 2))
+
+    lbl_g3 = tk.Label(
+        frame_aba, text="G3", bg=C_ACCENT, fg=C_WHITE,
+        font=("Segoe UI", 11, "bold"), cursor="hand2"
+    )
+    lbl_g3.pack(pady=(2, 4))
+
+    lbl_sub_aba = tk.Label(
+        frame_aba, text="F\nO\nR\nM\nA", bg=C_ACCENT, fg="#bfdbfe",
+        font=("Segoe UI", 7, "bold"), justify="center", cursor="hand2"
+    )
+    lbl_sub_aba.pack(pady=(0, 8))
+
+    def _hover_aba(entrou):
+        cor = C_ACCENT_DARK if entrou else C_ACCENT
+        for w in (frame_aba, lbl_chev, lbl_g3, lbl_sub_aba):
+            w.configure(bg=cor)
+
+    def _expandir(ev=None):
+        estado["expandido"] = True
+        estado["ultimo_geom"] = None
+        _render_modo()
+
+    for w in (frame_aba, lbl_chev, lbl_g3, lbl_sub_aba):
+        w.bind("<Button-1>", _expandir)
+        w.bind("<Enter>", lambda e: _hover_aba(True))
+        w.bind("<Leave>", lambda e: _hover_aba(False))
+
+    # ==========================================================================
+    # FRAME 2: PAINEL EXPANDIDO (AZUL CLARO E BRANCO)
+    # ==========================================================================
+    frame_painel = tk.Frame(root, bg=C_WHITE, highlightthickness=1, highlightbackground=C_BORDER)
+
+    # --- CABECALHO ---
+    hdr = tk.Frame(frame_painel, bg=C_BG_TOP, padx=14, pady=12)
+    hdr.pack(fill="x")
+
+    hdr_left = tk.Frame(hdr, bg=C_BG_TOP)
+    hdr_left.pack(side="left", fill="x", expand=True)
+
+    if logo_img is not None:
+        logo_box = tk.Frame(hdr_left, bg=C_WHITE, padx=3, pady=3, highlightthickness=1, highlightbackground=C_BORDER)
+        logo_box.pack(side="left", padx=(0, 10))
+        lbl_logo = tk.Label(logo_box, image=logo_img, bg=C_WHITE)
+        lbl_logo.image = logo_img
+        lbl_logo.pack()
+    else:
+        lbl_logo = tk.Label(
+            hdr_left, text="G3", bg=C_ACCENT, fg=C_WHITE,
+            font=("Segoe UI", 11, "bold"), width=3, height=1, pady=5
+        )
+        lbl_logo.pack(side="left", padx=(0, 10))
+
+    tit_box = tk.Frame(hdr_left, bg=C_BG_TOP)
+    tit_box.pack(side="left", fill="x", expand=True)
+    tk.Label(
+        tit_box, text="G3 Engenharia", bg=C_BG_TOP, fg=C_TEXT,
+        font=("Segoe UI", 12, "bold"), anchor="w"
+    ).pack(fill="x")
+    lbl_dwg = tk.Label(
+        tit_box, text="Fôrmas • TQS EAG", bg=C_BG_TOP, fg=C_ACCENT,
+        font=("Segoe UI", 8), anchor="w"
+    )
+    lbl_dwg.pack(fill="x")
+
+    hdr_btns = tk.Frame(hdr, bg=C_BG_TOP)
+    hdr_btns.pack(side="right", anchor="n")
+
+    def _recolher(ev=None):
+        estado["expandido"] = False
+        estado["ultimo_geom"] = None
+        _render_modo()
+
+    def _fechar_total(ev=None):
+        try:
+            if os.path.exists(PID_FILE):
+                os.remove(PID_FILE)
+            if os.path.exists(STOP_FILE):
+                os.remove(STOP_FILE)
+        except Exception:
+            pass
+        root.destroy()
+
+    btn_min = tk.Button(
+        hdr_btns, text="›", command=_recolher,
+        bg=C_WHITE, fg=C_MUTED, activebackground=C_CARD_HOVER, activeforeground=C_ACCENT,
+        relief="flat", bd=0, font=("Segoe UI", 12, "bold"), width=2, cursor="hand2"
+    )
+    btn_min.pack(side="left", padx=(0, 4))
+
+    btn_x = tk.Button(
+        hdr_btns, text="✕", command=_fechar_total,
+        bg=C_WHITE, fg=C_MUTED, activebackground="#fee2e2", activeforeground="#dc2626",
+        relief="flat", bd=0, font=("Segoe UI", 9, "bold"), width=3, pady=2, cursor="hand2"
+    )
+    btn_x.pack(side="left")
+
+    # --- ABAS ESTILO PASTA (FERRAMENTAS / TABELAS) ---
+    tab_rail = tk.Frame(frame_painel, bg=C_BG_TAB_RAIL, padx=12, pady=0)
+    tab_rail.pack(fill="x")
+    tk.Frame(tab_rail, bg=C_BG_TAB_RAIL, height=8).pack(fill="x")
+
+    tabs_inner = tk.Frame(tab_rail, bg=C_BG_TAB_RAIL)
+    tabs_inner.pack(fill="x")
+
+    btn_tab_f = tk.Button(
+        tabs_inner, text="Ferramentas", relief="flat", bd=0,
+        font=("Segoe UI", 10, "bold"), padx=14, pady=6, cursor="hand2"
+    )
+    btn_tab_f.pack(side="left", padx=(0, 4))
+
+    btn_tab_t = tk.Button(
+        tabs_inner, text="Tabelas", relief="flat", bd=0,
+        font=("Segoe UI", 10, "bold"), padx=14, pady=6, cursor="hand2"
+    )
+    btn_tab_t.pack(side="left")
+
+    tk.Frame(frame_painel, bg=C_BORDER, height=1).pack(fill="x")
+
+    # --- CORPO DAS ABAS ---
+    body_wrap = tk.Frame(frame_painel, bg=C_WHITE)
+    body_wrap.pack(fill="both", expand=True, padx=14, pady=(10, 8))
+
+    pane_ferr = tk.Frame(body_wrap, bg=C_WHITE)
+    pane_tabs = tk.Frame(body_wrap, bg=C_WHITE)
+
+    top_row = tk.Frame(pane_ferr, bg=C_WHITE)
+    top_row.pack(fill="x", pady=(0, 8))
+    tk.Label(
+        top_row, text="SELECIONE 1 OU MAIS OPÇÕES", bg=C_WHITE, fg=C_SUBTLE,
+        font=("Segoe UI", 8, "bold")
+    ).pack(side="left")
+    btn_all = tk.Button(
+        top_row, text="Selecionar tudo", bg=C_WHITE, fg=C_ACCENT,
+        activebackground=C_CARD_HOVER, activeforeground=C_ACCENT_DARK,
+        relief="flat", bd=0, font=("Segoe UI", 8, "bold"), cursor="hand2"
+    )
+    btn_all.pack(side="right")
+
+    cards_widgets = {}
+
+    lbl_desc_titulo = None
+    lbl_desc_txt = None
+    lbl_status = None
+    btn_exec = None
+
+    def _atualizar_desc(titulo, desc):
+        lbl_desc_titulo.configure(text=titulo)
+        lbl_desc_txt.configure(text=desc)
+
+    def _atualizar_botoes():
+        n = sum(1 for k, _, _, _ in ORDEM_FERRAMENTAS if estado["selecionadas"].get(k))
+        if n == 0:
+            btn_exec.configure(text="Executar", bg="#cbd5e1", fg="#f8fafc", state="disabled")
+        else:
+            btn_exec.configure(text="Executar (%d)" % n, bg=C_ACCENT, fg=C_WHITE, state="normal")
+        btn_all.configure(text="Limpar" if n == len(ORDEM_FERRAMENTAS) else "Selecionar tudo")
+
+    def _aplicar_estilo_card(chave, hover=False):
+        sel = bool(estado["selecionadas"].get(chave))
+        w = cards_widgets[chave]
+        bg = C_CARD_SEL if sel else (C_CARD_HOVER if hover else C_CARD)
+        bd = C_BORDER_SEL if sel else ("#93c5fd" if hover else C_BORDER)
+        w["frame"].configure(bg=bg, highlightbackground=bd)
+        w["txt_box"].configure(bg=bg)
+        w["lbl_t"].configure(bg=bg)
+        w["lbl_s"].configure(bg=bg)
+        w["chk"].configure(
+            bg=C_ACCENT if sel else C_WHITE,
+            fg=C_WHITE,
+            highlightbackground=C_ACCENT if sel else "#cbd5e1",
+        )
+
+    def _toggle_card(chave, titulo, desc):
+        estado["selecionadas"][chave] = not estado["selecionadas"].get(chave, False)
+        _aplicar_estilo_card(chave)
+        _atualizar_desc(titulo, desc)
+        _atualizar_botoes()
+
+    def _toggle_todas():
+        n = sum(1 for k, _, _, _ in ORDEM_FERRAMENTAS if estado["selecionadas"].get(k))
+        marcar = (n < len(ORDEM_FERRAMENTAS))
+        for k, _, _, _ in ORDEM_FERRAMENTAS:
+            estado["selecionadas"][k] = marcar
+            _aplicar_estilo_card(k)
+        _atualizar_botoes()
+
+    btn_all.configure(command=_toggle_todas)
+
+    def _disparar_acoes(lista_acoes):
+        if not lista_acoes:
+            return
+        if modo_preview:
+            lbl_status.configure(text="Preview: " + ", ".join(lista_acoes), fg=C_ACCENT)
+            return
+
+        hwnd = estado["hwnd_eag"] or _buscar_hwnd_eag_ativo()
+        if not hwnd or not _user32.IsWindow(hwnd):
+            lbl_status.configure(text="Abra um desenho no TQS EAG primeiro.", fg="#dc2626")
+            return
+
+        menu_id = _encontrar_menu_id_formas(hwnd)
+        if not menu_id:
+            lbl_status.configure(text="Item 'Formas' nao encontrado no menu G3 Plugins.", fg="#dc2626")
+            return
+
+        try:
+            with open(FILA_FILE, "w", encoding="utf-8") as f:
+                json.dump({"acoes": lista_acoes, "ts": time.time()}, f)
+            lbl_status.configure(text="Executando %d ferramenta(s) no TQS..." % len(lista_acoes), fg=C_ACCENT)
+            root.update_idletasks()
+            try:
+                _user32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+            _user32.PostMessageW(hwnd, _WM_COMMAND, menu_id, 0)
+            for k, _, _, _ in ORDEM_FERRAMENTAS:
+                estado["selecionadas"][k] = False
+                _aplicar_estilo_card(k)
+            _atualizar_botoes()
+        except Exception as e:
+            _log("Erro ao disparar acoes: " + traceback.format_exc())
+            lbl_status.configure(text="Erro ao disparar: %s" % str(e)[:40], fg="#dc2626")
+
+    for chave, titulo, sub, desc in ORDEM_FERRAMENTAS:
+        card = tk.Frame(
+            pane_ferr, bg=C_CARD, padx=10, pady=8, cursor="hand2",
+            highlightthickness=1, highlightbackground=C_BORDER
+        )
+        card.pack(fill="x", pady=(0, 7))
+
+        txt_box = tk.Frame(card, bg=C_CARD, cursor="hand2")
+        txt_box.pack(side="left", fill="x", expand=True)
+
+        lbl_t = tk.Label(
+            txt_box, text=titulo, bg=C_CARD, fg=C_TEXT,
+            font=("Segoe UI", 10, "bold"), anchor="w", cursor="hand2"
+        )
+        lbl_t.pack(fill="x")
+
+        lbl_s = tk.Label(
+            txt_box, text=sub, bg=C_CARD, fg=C_SUBTLE,
+            font=("Segoe UI", 8), anchor="w", cursor="hand2"
+        )
+        lbl_s.pack(fill="x")
+
+        chk = tk.Label(
+            card, text="✓", bg=C_WHITE, fg=C_WHITE,
+            font=("Segoe UI", 9, "bold"), width=2, cursor="hand2",
+            highlightthickness=1, highlightbackground="#cbd5e1"
+        )
+        chk.pack(side="right", padx=(8, 0))
+
+        cards_widgets[chave] = {
+            "frame": card, "txt_box": txt_box, "lbl_t": lbl_t, "lbl_s": lbl_s, "chk": chk
+        }
+
+        for wid in (card, txt_box, lbl_t, lbl_s, chk):
+            wid.bind("<Button-1>", lambda e, k=chave, t=titulo, d=desc: _toggle_card(k, t, d))
+            wid.bind("<Double-Button-1>", lambda e, k=chave: _disparar_acoes([k]))
+            wid.bind("<Enter>", lambda e, k=chave, t=titulo, d=desc: (_aplicar_estilo_card(k, hover=True), _atualizar_desc(t, d)))
+            wid.bind("<Leave>", lambda e, k=chave: _aplicar_estilo_card(k, hover=False))
+
+    desc_box = tk.Frame(
+        pane_ferr, bg=C_BG_TOP, padx=11, pady=9,
+        highlightthickness=1, highlightbackground=C_BORDER
+    )
+    desc_box.pack(fill="x", pady=(6, 0))
+    lbl_desc_titulo = tk.Label(
+        desc_box, text=ORDEM_FERRAMENTAS[0][1], bg=C_BG_TOP, fg=C_TEXT,
+        font=("Segoe UI", 9, "bold"), anchor="w"
+    )
+    lbl_desc_titulo.pack(fill="x")
+    lbl_desc_txt = tk.Label(
+        desc_box, text=ORDEM_FERRAMENTAS[0][3], bg=C_BG_TOP, fg=C_MUTED,
+        font=("Segoe UI", 8), anchor="w", justify="left", wraplength=292
+    )
+    lbl_desc_txt.pack(fill="x", pady=(2, 0))
+
+    # --- ABA TABELAS (EMPTY STATE) ---
+    empty_box = tk.Frame(
+        pane_tabs, bg=C_CARD, padx=18, pady=36,
+        highlightthickness=1, highlightbackground=C_BORDER
+    )
+    empty_box.pack(fill="both", expand=True, pady=(4, 4))
+    tk.Label(
+        empty_box, text="▦", bg=C_BG_TOP, fg=C_ACCENT,
+        font=("Segoe UI", 18), width=3, pady=4
+    ).pack(pady=(24, 10))
+    tk.Label(
+        empty_box, text="Tabelas de Fôrmas", bg=C_CARD, fg=C_TEXT,
+        font=("Segoe UI", 10, "bold")
+    ).pack()
+    tk.Label(
+        empty_box, text="Espaço pronto para receber as opções de tabelas.",
+        bg=C_CARD, fg=C_SUBTLE, font=("Segoe UI", 8), wraplength=240, justify="center"
+    ).pack(pady=(4, 0))
+
+    def _trocar_aba(aba):
+        estado["aba"] = aba
+        if aba == "tabelas":
+            pane_ferr.pack_forget()
+            pane_tabs.pack(fill="both", expand=True)
+            btn_tab_f.configure(bg=C_BG_TAB_OFF, fg=C_MUTED)
+            btn_tab_t.configure(bg=C_WHITE, fg=C_ACCENT)
+        else:
+            pane_tabs.pack_forget()
+            pane_ferr.pack(fill="both", expand=True)
+            btn_tab_f.configure(bg=C_WHITE, fg=C_ACCENT)
+            btn_tab_t.configure(bg=C_BG_TAB_OFF, fg=C_MUTED)
+
+    btn_tab_f.configure(command=lambda: _trocar_aba("ferramentas"))
+    btn_tab_t.configure(command=lambda: _trocar_aba("tabelas"))
+    _trocar_aba("ferramentas")
+
+    # --- RODAPE DO PAINEL ---
+    tk.Frame(frame_painel, bg=C_BORDER, height=1).pack(fill="x")
+    footer = tk.Frame(frame_painel, bg=C_BG_TOP, padx=14, pady=10)
+    footer.pack(fill="x")
+
+    lbl_status = tk.Label(
+        footer, text="Ediglanthio Samuel Araujo Brandão", bg=C_BG_TOP, fg=C_SUBTLE,
+        font=("Segoe UI", 8), anchor="w"
+    )
+    lbl_status.pack(fill="x", pady=(0, 8))
+
+    btn_row = tk.Frame(footer, bg=C_BG_TOP)
+    btn_row.pack(fill="x")
+
+    btn_rec = tk.Button(
+        btn_row, text="Recolher", command=_recolher,
+        bg=C_WHITE, fg=C_MUTED, activebackground=C_CARD_HOVER, activeforeground=C_TEXT,
+        relief="flat", bd=0, padx=14, pady=6, font=("Segoe UI", 9, "bold"), cursor="hand2",
+        highlightthickness=1, highlightbackground=C_BORDER
+    )
+    btn_rec.pack(side="left")
+
+    def _executar_selecionadas():
+        lista = [k for k, _, _, _ in ORDEM_FERRAMENTAS if estado["selecionadas"].get(k)]
+        _disparar_acoes(lista)
+
+    btn_exec = tk.Button(
+        btn_row, text="Executar", command=_executar_selecionadas,
+        bg="#cbd5e1", fg="#f8fafc", activebackground=C_ACCENT_DARK, activeforeground=C_WHITE,
+        relief="flat", bd=0, padx=18, pady=6, font=("Segoe UI", 9, "bold"), cursor="hand2",
+        state="disabled"
+    )
+    btn_exec.pack(side="right")
+
+    def _render_modo():
+        if estado["expandido"]:
+            frame_aba.pack_forget()
+            frame_painel.pack(fill="both", expand=True)
+        else:
+            frame_painel.pack_forget()
+            frame_aba.pack(fill="both", expand=True)
+        _atualizar_geometria()
+
+    def _atualizar_geometria():
+        if modo_preview:
+            sw = root.winfo_screenwidth()
+            sh = root.winfo_screenheight()
+            if estado["expandido"]:
+                w, h = PANEL_W, min(640, sh - 120)
+                x, y = sw - w - 12, (sh - h) // 2
+            else:
+                w, h = TAB_W, TAB_H
+                x, y = sw - w - 2, (sh - h) // 2
+            geom = (w, h, x, y)
+            if geom != estado["ultimo_geom"]:
+                estado["ultimo_geom"] = geom
+                root.geometry("%dx%d+%d+%d" % geom)
+            return
+
+        hwnd = estado["hwnd_eag"]
+        if not hwnd or not _user32.IsWindow(hwnd):
+            hwnd = _buscar_hwnd_eag_ativo()
+            estado["hwnd_eag"] = hwnd
+
+        if not hwnd or not _user32.IsWindow(hwnd):
+            estado["sem_eag_ticks"] += 1
+            if estado["sem_eag_ticks"] > 20:
+                _fechar_total()
+                return
+            if estado["visivel"]:
+                root.withdraw()
+                estado["visivel"] = False
+            return
+
+        estado["sem_eag_ticks"] = 0
+
+        minimizado = bool(_user32.IsIconic(hwnd))
+        fg = int(_user32.GetForegroundWindow() or 0)
+        meu_hwnd = int(root.winfo_id())
+        meu_root = int(_user32.GetAncestor(meu_hwnd, _GA_ROOTOWNER) or meu_hwnd)
+        fg_root = int(_user32.GetAncestor(fg, _GA_ROOTOWNER) or fg) if fg else 0
+
+        eag_ou_eu_em_foco = (
+            fg in (hwnd, meu_hwnd, meu_root)
+            or fg_root in (hwnd, meu_hwnd, meu_root)
+        )
+        if not eag_ou_eu_em_foco and fg:
+            owner = int(_user32.GetWindow(fg, _GW_OWNER) or 0)
+            if owner == hwnd:
+                eag_ou_eu_em_foco = True
+
+        if minimizado or not eag_ou_eu_em_foco:
+            if estado["visivel"]:
+                root.withdraw()
+                estado["visivel"] = False
+            return
+
+        if not estado["visivel"]:
+            root.deiconify()
+            root.attributes("-topmost", True)
+            estado["visivel"] = True
+
+        tit = _get_window_text(hwnd)
+        nm_dwg = _extrair_nome_desenho(tit)
+        if nm_dwg != estado["ultimo_dwg"]:
+            estado["ultimo_dwg"] = nm_dwg
+            lbl_dwg.configure(text="Fôrmas • %s" % nm_dwg)
+
+        rc = _get_window_rect(hwnd)
+        if not rc:
+            return
+        l, t, r, b = rc
+        eag_h = max(300, b - t)
+        if estado["expandido"]:
+            w = PANEL_W
+            h = max(510, min(650, eag_h - 150))
+            x = r - w - 10
+            y = t + 108
+        else:
+            w = TAB_W
+            h = TAB_H
+            x = r - w - 8
+            y = t + (eag_h - h) // 2
+
+        geom = (w, h, x, y)
+        if geom != estado["ultimo_geom"]:
+            estado["ultimo_geom"] = geom
+            root.geometry("%dx%d+%d+%d" % geom)
+
+    def _tick():
+        try:
+            if os.path.exists(STOP_FILE):
+                _fechar_total()
+                return
+            _atualizar_geometria()
+        except Exception:
+            _log("Erro no tick: " + traceback.format_exc())
+        root.after(180, _tick)
+
+    _render_modo()
+    root.after(180, _tick)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    try:
+        hwnd_arg = 0
+        preview = ("--daemon" not in sys.argv)
+        if "--hwnd" in sys.argv:
+            idx = sys.argv.index("--hwnd")
+            if idx + 1 < len(sys.argv):
+                try:
+                    hwnd_arg = int(sys.argv[idx + 1])
+                except Exception:
+                    hwnd_arg = 0
+        executar_daemon(hwnd_inicial=hwnd_arg, modo_preview=preview)
+    except Exception:
+        _log("Erro fatal: " + traceback.format_exc())
