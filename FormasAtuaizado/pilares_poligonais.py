@@ -160,7 +160,7 @@ def _apagar_quadro_anterior(dwg):
             pass
 
 
-def _cotar_pilar_poligonal(dwg, pts_copia, cg_x, cg_y, bx):
+def _cotar_pilar_poligonal(dwg, pts_copia, cg_x, cg_y, bx, escala=2.0):
     """
     Cota automaticamente um pilar poligonal copiado:
       - Largura total superior
@@ -176,108 +176,108 @@ def _cotar_pilar_poligonal(dwg, pts_copia, cg_x, cg_y, bx):
     for i in range(n):
         x1, y1 = pts_copia[i]
         x2, y2 = pts_copia[(i + 1) % n]
-        if abs(y1 - y2) <= 0.5 and abs(x2 - x1) >= 2.0:
+        if abs(y1 - y2) <= 0.5 and abs(x2 - x1) >= 2.0 * escala:
             arestas_h.append((0.5 * (y1 + y2), min(x1, x2), max(x1, x2)))
-        elif abs(x1 - x2) <= 0.5 and abs(y2 - y1) >= 2.0:
+        elif abs(x1 - x2) <= 0.5 and abs(y2 - y1) >= 2.0 * escala:
             arestas_v.append((0.5 * (x1 + x2), min(y1, y2), max(y1, y2)))
 
     # Helper para evitar duplicar cotas na mesma linha
     cotas_locais = []
 
     def _dim_h(xa, ya, xb, yb, yc, arred=False):
-        if abs(xb - xa) < 2.0:
+        if abs(xb - xa) < 2.0 * escala:
             return
         p1, p2 = min(xa, xb), max(xa, xb)
-        if any(o == "H" and abs(a - p1) < 1.0 and abs(b - p2) < 1.0 and abs(pl - yc) < 15.0 for o, a, b, pl in cotas_locais):
+        if any(o == "H" and abs(a - p1) < 1.0 * escala and abs(b - p2) < 1.0 * escala and abs(pl - yc) < 15.0 for o, a, b, pl in cotas_locais):
             return
         cotas_helper.criar_dim_horizontal(dwg, xa, ya, xb, yb, 0.5 * (xa + xb), yc, arredondar=arred)
         cotas_locais.append(("H", p1, p2, yc))
 
     def _dim_v(xa, ya, xb, yb, xc, arred=False):
-        if abs(yb - ya) < 2.0:
+        if abs(yb - ya) < 2.0 * escala:
             return
         p1, p2 = min(ya, yb), max(ya, yb)
-        if any(o == "V" and abs(a - p1) < 1.0 and abs(b - p2) < 1.0 and abs(pl - xc) < 15.0 for o, a, b, pl in cotas_locais):
+        if any(o == "V" and abs(a - p1) < 1.0 * escala and abs(b - p2) < 1.0 * escala and abs(pl - xc) < 15.0 for o, a, b, pl in cotas_locais):
             return
         cotas_helper.criar_dim_vertical(dwg, xa, ya, xb, yb, xc, 0.5 * (ya + yb), arredondar=arred)
         cotas_locais.append(("V", p1, p2, xc))
 
     # 1. Cota horizontal total no topo
-    _dim_h(nx1, ny2, nx2, ny2, ny2 + 40.0)
+    _dim_h(nx1, ny2, nx2, ny2, ny2 + 45.0)
 
     # 2. Cotas verticais externas na esquerda e na direita
-    v_esq = [a for a in arestas_v if abs(a[0] - nx1) <= 1.0]
+    v_esq = [a for a in arestas_v if abs(a[0] - nx1) <= 1.0 * escala]
     for xv, y1, y2 in v_esq:
-        _dim_v(xv, y1, xv, y2, nx1 - 30.0)
+        _dim_v(xv, y1, xv, y2, nx1 - 38.0)
 
-    v_dir = [a for a in arestas_v if abs(a[0] - nx2) <= 1.0]
+    v_dir = [a for a in arestas_v if abs(a[0] - nx2) <= 1.0 * escala]
     for xv, y1, y2 in v_dir:
-        _dim_v(xv, y1, xv, y2, nx2 + 30.0)
+        _dim_v(xv, y1, xv, y2, nx2 + 38.0)
 
     # 3. Cadeia horizontal na base (pernas + vao interno, ex: 23.0 | 375.0 | 23.0)
     xs_bot = [nx1, nx2]
     for xv, y1, y2 in arestas_v:
         xs_bot.append(xv)
-    xs_bot = cotas_helper.filtrar_e_ordenar_pontos(xs_bot, tolerancia=1.0)
-    y_cota_bot = ny1 - 32.0
+    xs_bot = cotas_helper.filtrar_e_ordenar_pontos(xs_bot, tolerancia=1.0 * escala)
+    y_cota_bot = ny1 - 38.0
     if len(xs_bot) >= 2:
         for k in range(len(xs_bot) - 1):
             xa, xb = xs_bot[k], xs_bot[k + 1]
             # Pega o menor Y das arestas verticais em xa e xb para ancorar a chamada
-            ys_a = [y1 for xv, y1, y2 in arestas_v if abs(xv - xa) <= 1.0]
-            ys_b = [y1 for xv, y1, y2 in arestas_v if abs(xv - xb) <= 1.0]
+            ys_a = [y1 for xv, y1, y2 in arestas_v if abs(xv - xa) <= 1.0 * escala]
+            ys_b = [y1 for xv, y1, y2 in arestas_v if abs(xv - xb) <= 1.0 * escala]
             ya_ref = min(ys_a) if ys_a else ny1
             yb_ref = min(ys_b) if ys_b else ny1
             _dim_h(xa, ya_ref, xb, yb_ref, y_cota_bot)
 
     # 4. Espessura da aba horizontal superior (ou inferior) + arestas verticais internas
-    h_topo = [a for a in arestas_h if abs(a[0] - ny2) <= 1.0]
-    h_internas = [a for a in arestas_h if (ny1 + 1.5) < a[0] < (ny2 - 1.5)]
+    h_topo = [a for a in arestas_h if abs(a[0] - ny2) <= 1.0 * escala]
+    h_internas = [a for a in arestas_h if (ny1 + 1.5 * escala) < a[0] < (ny2 - 1.5 * escala)]
 
     # Espessura da aba superior (ex: 19.0 cm entre ny2 e y_int_sup)
     if h_topo and h_internas:
         h_int_sup = max(h_internas, key=lambda a: a[0])
         esp_sup = ny2 - h_int_sup[0]
-        if 5.0 <= esp_sup <= 80.0 and (h_int_sup[2] - h_int_sup[1]) >= 20.0:
+        if (5.0 * escala) <= esp_sup <= (80.0 * escala) and (h_int_sup[2] - h_int_sup[1]) >= (20.0 * escala):
             # Cota a espessura da aba perto da extremidade esquerda e direita se for larga
-            x_e1 = h_int_sup[1] + 22.0
+            x_e1 = h_int_sup[1] + 28.0
             _dim_v(x_e1, h_int_sup[0], x_e1, ny2, x_e1)
-            if (h_int_sup[2] - h_int_sup[1]) >= 120.0:
-                x_e2 = h_int_sup[2] - 22.0
+            if (h_int_sup[2] - h_int_sup[1]) >= (120.0 * escala):
+                x_e2 = h_int_sup[2] - 28.0
                 _dim_v(x_e2, h_int_sup[0], x_e2, ny2, x_e2)
 
     # Arestas verticais internas (ex: 194.0 e 272.0 no lado da cavidade)
     for xv, y1, y2 in arestas_v:
-        if (nx1 + 1.5) < xv < (nx2 - 1.5):
+        if (nx1 + 1.5 * escala) < xv < (nx2 - 1.5 * escala):
             ym = 0.5 * (y1 + y2)
             # Decide qual lado e aberto (fora do concreto do poligono)
-            dir_aberto = 1.0 if not _ponto_no_poligono(xv + 3.0, ym, pts_copia) else -1.0
-            _dim_v(xv, y1, xv, y2, xv + dir_aberto * 22.0)
+            dir_aberto = 1.0 if not _ponto_no_poligono(xv + 3.0 * escala, ym, pts_copia) else -1.0
+            _dim_v(xv, y1, xv, y2, xv + dir_aberto * 28.0)
 
     # 5. Cotas do Centro de Gravidade (*CG) ate as faces de referencia
     # Vertical: face horizontal mais proxima acima (ou abaixo) alinhada com cg_x
     cand_y_cg = []
     for yh, x1, x2 in arestas_h:
-        if (x1 - 2.0) <= cg_x <= (x2 + 2.0) and abs(yh - cg_y) >= 3.0:
+        if (x1 - 2.0 * escala) <= cg_x <= (x2 + 2.0 * escala) and abs(yh - cg_y) >= 3.0 * escala:
             # Prefere face interna (mais proxima)
             cand_y_cg.append((abs(yh - cg_y), yh))
     if cand_y_cg:
         cand_y_cg.sort(key=lambda it: it[0])
         y_ref_cg = cand_y_cg[0][1]
-        _dim_v(cg_x, cg_y, cg_x, y_ref_cg, cg_x - 24.0, arred=False)
+        _dim_v(cg_x, cg_y, cg_x, y_ref_cg, cg_x - 30.0, arred=False)
 
     # Horizontal: face vertical mais proxima a direita ou esquerda alinhada com cg_y
     cand_x_cg = []
     for xv, y1, y2 in arestas_v:
-        if (y1 - 2.0) <= cg_y <= (y2 + 2.0) and abs(xv - cg_x) >= 3.0:
+        if (y1 - 2.0 * escala) <= cg_y <= (y2 + 2.0 * escala) and abs(xv - cg_x) >= 3.0 * escala:
             # Prefere face interna mais proxima (e desempata para direita como no padrao do escritorio)
-            eh_int = 0 if ((nx1 + 1.5) < xv < (nx2 - 1.5)) else 1
+            eh_int = 0 if ((nx1 + 1.5 * escala) < xv < (nx2 - 1.5 * escala)) else 1
             lado_pref = 0 if xv > cg_x else 1
             cand_x_cg.append((eh_int, lado_pref, abs(xv - cg_x), xv))
     if cand_x_cg:
         cand_x_cg.sort()
         x_ref_cg = cand_x_cg[0][3]
-        _dim_h(cg_x, cg_y, x_ref_cg, cg_y, cg_y - 22.0, arred=False)
+        _dim_h(cg_x, cg_y, x_ref_cg, cg_y, cg_y - 28.0, arred=False)
 
 
 def cmd_detalhe_pilares_poligonais(eag, tqsjan):
@@ -419,23 +419,29 @@ def cmd_detalhe_pilares_poligonais(eag, tqsjan):
         x_base = (dwg_xmax if dwg_xmax > float("-inf") else 0.0) + 220.0
         y_centro = 0.5 * (conc_ymin + conc_ymax) if conc_ymin < conc_ymax else 0.0
 
+        # Amplia a geometria em 2x (mesma logica da mudanca de secao, mantendo cotas reais via fator_cota=0.5)
+        escala = 2.0
+        fator_cota = 1.0 / escala
+
         # Organiza em linhas (ate 3 pilares por linha)
         max_por_linha = 3
         linhas = [itens[i:i + max_por_linha] for i in range(0, len(itens), max_por_linha)]
 
-        margem_x = 90.0
-        margem_top = 115.0
-        margem_bot = 110.0
-        gap_x = 180.0
-        gap_y = 140.0
+        margem_x = 120.0
+        margem_top = 140.0
+        margem_bot = 130.0
+        gap_x = 220.0
+        gap_y = 180.0
 
-        alt_conteudo = sum(max(it["h"] for it in row) for row in linhas) + gap_y * max(0, len(linhas) - 1)
+        alt_conteudo = sum(max(it["h"] * escala for it in row) for row in linhas) + gap_y * max(0, len(linhas) - 1)
         larg_max_row = max(
-            sum(it["w"] for it in row) + gap_x * max(0, len(row) - 1)
+            sum(it["w"] * escala for it in row) + gap_x * max(0, len(row) - 1)
             for row in linhas
         )
-        larg_titulo = len(titulo_quadro) * 20.0
-        larg_quadro = max(larg_max_row + 2.0 * margem_x, larg_titulo + 120.0)
+        h_tit = 26.0
+        fator_larg_tqs = 1.15
+        larg_titulo_real = len(titulo_quadro) * h_tit * fator_larg_tqs
+        larg_quadro = max(larg_max_row + 2.0 * margem_x, larg_titulo_real + 160.0)
         alt_quadro = alt_conteudo + margem_top + margem_bot
 
         q_xmin = x_base
@@ -448,7 +454,7 @@ def cmd_detalhe_pilares_poligonais(eag, tqsjan):
         old_sty = dwg.draw.style
 
         try:
-            # Estilo de cota limpo (escala 1:1 -> dimlfc=1.0, texto legivel)
+            # Estilo de cota limpo (geometria ampliada 2x -> fator_comprimento=0.5 preserva cotas reais)
             cotas_helper.configurar_estilo_cotas(
                 dwg,
                 altura_texto=0.20,
@@ -456,47 +462,46 @@ def cmd_detalhe_pilares_poligonais(eag, tqsjan):
                 extensao_linha=0.20,
                 extensao_chamada=0.20,
                 folga_chamada=0.10,
-                fator_comprimento=1.0,
+                fator_comprimento=fator_cota,
             )
 
-            # 1. Titulo centralizado no topo do quadro
+            # 1. Titulo centralizado no topo do quadro (fator real da fonte vetorial TQS)
             dwg.draw.level = 9
             dwg.draw.color = -1
             dwg.draw.style = 0
-            h_tit = 22.0
-            x_tit = q_xmin + max(40.0, 0.5 * (larg_quadro - len(titulo_quadro) * h_tit * 0.85))
-            dwg.draw.Text(x_tit, q_ymax - 50.0, h_tit, 0.0, titulo_quadro)
+            x_tit = q_xmin + max(60.0, 0.5 * (larg_quadro - larg_titulo_real))
+            dwg.draw.Text(x_tit, q_ymax - 60.0, h_tit, 0.0, titulo_quadro)
 
-            # 2. Desenha cada pilar poligonal, marca *CG e gera cotas
+            # 2. Desenha cada pilar poligonal ampliado 2x, marca *CG e gera cotas reais
             y_cursor_top = q_ymax - margem_top
             for row in linhas:
-                max_h_row = max(it["h"] for it in row)
-                larg_row = sum(it["w"] for it in row) + gap_x * max(0, len(row) - 1)
+                max_h_row = max(it["h"] * escala for it in row)
+                larg_row = sum(it["w"] * escala for it in row) + gap_x * max(0, len(row) - 1)
                 x_cursor = q_xmin + 0.5 * (larg_quadro - larg_row)
 
                 for it in row:
                     bx1, by1, bx2, by2 = it["bx"]
+                    w_des = it["w"] * escala
+                    h_des = it["h"] * escala
                     ox = x_cursor
-                    oy = y_cursor_top - it["h"]
-                    dx = ox - bx1
-                    dy = oy - by1
+                    oy = y_cursor_top - h_des
 
-                    # Copia literal da polyline original (preservando nivel, cor, estilo e preenchimento!)
+                    # Copia literal da polyline original em escala 2x (preservando nivel, cor, estilo e preenchimento!)
                     dwg.draw.level = it["lvl"]
                     dwg.draw.color = it["col"]
                     dwg.draw.style = it["sty"]
                     dwg.draw.PolyStart()
                     for px, py in it["pts_orig"]:
-                        dwg.draw.PolyEnterPoint(px + dx, py + dy)
+                        dwg.draw.PolyEnterPoint(ox + (px - bx1) * escala, oy + (py - by1) * escala)
                     if it["filled"]:
                         dwg.draw.PolylineFilled()
                     else:
                         dwg.draw.Polyline()
 
-                    pts_copia = [(px + dx, py + dy) for px, py in it["pts"]]
-                    ncg_x = it["cg"][0] + dx
-                    ncg_y = it["cg"][1] + dy
-                    nbx = (ox, oy, ox + it["w"], oy + it["h"])
+                    pts_copia = [(ox + (px - bx1) * escala, oy + (py - by1) * escala) for px, py in it["pts"]]
+                    ncg_x = ox + (it["cg"][0] - bx1) * escala
+                    ncg_y = oy + (it["cg"][1] - by1) * escala
+                    nbx = (ox, oy, ox + w_des, oy + h_des)
 
                     # Marca do CG (circulo + ponto central nivel 242 + texto *CG)
                     dwg.draw.level = 242
@@ -504,14 +509,14 @@ def cmd_detalhe_pilares_poligonais(eag, tqsjan):
                     dwg.draw.style = 0
                     dwg.draw.Line(ncg_x, ncg_y, ncg_x, ncg_y)
                     dwg.draw.level = 221
-                    dwg.draw.Circle(ncg_x, ncg_y, 4.0)
+                    dwg.draw.Circle(ncg_x, ncg_y, 6.0)
                     dwg.draw.level = 9
-                    dwg.draw.Text(ncg_x + 8.0, ncg_y + 4.0, 14.0, 0.0, "*CG")
+                    dwg.draw.Text(ncg_x + 12.0, ncg_y + 6.0, 16.0, 0.0, "*CG")
 
-                    # Cotagem automatica do pilar poligonal e do CG
-                    _cotar_pilar_poligonal(dwg, pts_copia, ncg_x, ncg_y, nbx)
+                    # Cotagem automatica do pilar poligonal e do CG (valores reais via dimlfc=0.5)
+                    _cotar_pilar_poligonal(dwg, pts_copia, ncg_x, ncg_y, nbx, escala=escala)
 
-                    x_cursor += it["w"] + gap_x
+                    x_cursor += w_des + gap_x
 
                 y_cursor_top -= (max_h_row + gap_y)
 
@@ -519,7 +524,7 @@ def cmd_detalhe_pilares_poligonais(eag, tqsjan):
             dwg.draw.level = 9
             dwg.draw.color = -1
             dwg.draw.style = 0
-            dwg.draw.Text(q_xmin + 35.0, q_ymin + 22.0, 14.0, 0.0, "*CG - CENTRO DE GRAVIDADE")
+            dwg.draw.Text(q_xmin + 40.0, q_ymin + 28.0, 16.0, 0.0, "*CG - CENTRO DE GRAVIDADE")
 
             # 4. Moldura retangular do quadro (nivel 0, cor 7)
             dwg.draw.level = 0
