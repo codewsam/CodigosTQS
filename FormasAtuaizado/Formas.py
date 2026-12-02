@@ -24,6 +24,8 @@ import linha_de_corte
 import inversoes
 import corrigir_vazios
 import mudanca_secao_pilares
+import pilares_poligonais
+import tabelas_formas
 import cotas_helper
 import anti_sobreposicao
 import organizar
@@ -104,6 +106,13 @@ def cmd_detalhe_mudanca_secao_pilares(eag, tqsjan):
     importlib.reload(cotas_helper)
     importlib.reload(mudanca_secao_pilares)
     mudanca_secao_pilares.cmd_detalhe_mudanca_secao_pilares(eag, tqsjan)
+
+
+def cmd_detalhe_pilares_poligonais(eag, tqsjan):
+    """Gera o quadro lateral de detalhe construtivo para pilares poligonais com CG."""
+    importlib.reload(cotas_helper)
+    importlib.reload(pilares_poligonais)
+    pilares_poligonais.cmd_detalhe_pilares_poligonais(eag, tqsjan)
 
 
 def abrir_tela_formas():
@@ -640,6 +649,111 @@ def abrir_tela_formas():
             box-shadow: none;
             cursor: default;
         }}
+
+        /* --- ESTILOS ABA TABELAS (.DAT + TABELA 7.1 COMPACTA) --- */
+        .dat-bar {{
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            background: #f0f7ff;
+            border: 1px solid #cfe4fc;
+            border-radius: 9px;
+            padding: 7px 10px;
+            margin-top: 8px;
+        }}
+
+        .dat-info {{
+            min-width: 0;
+            flex: 1;
+        }}
+
+        .dat-label {{
+            font-size: 9.5px;
+            font-weight: 700;
+            color: #2563eb;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+        }}
+
+        .dat-path {{
+            font-size: 10.5px;
+            color: #475569;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }}
+
+        .btn-dat {{
+            background: #ffffff;
+            color: #2563eb;
+            border: 1px solid #bfdbfe;
+            border-radius: 7px;
+            padding: 5px 9px;
+            font-size: 10.5px;
+            font-weight: 600;
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: all 0.15s ease-out;
+        }}
+
+        .btn-dat:hover {{
+            background: #dbeafe;
+            border-color: #60a5fa;
+        }}
+
+        .nbr-box {{
+            margin-top: 8px;
+            background: #ffffff;
+            border: 1px solid #cfe4fc;
+            border-radius: 9px;
+            padding: 7px 9px;
+        }}
+
+        .nbr-title {{
+            font-size: 10px;
+            font-weight: 700;
+            color: #1e3a8a;
+            margin-bottom: 5px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }}
+
+        .nbr-title span {{
+            font-size: 9px;
+            font-weight: 600;
+            color: #64748b;
+        }}
+
+        .nbr-table {{
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 9.8px;
+            text-align: center;
+        }}
+
+        .nbr-table th {{
+            background: #e6f2ff;
+            color: #1e3a8a;
+            font-weight: 700;
+            padding: 3px 4px;
+            border: 1px solid #cfe4fc;
+        }}
+
+        .nbr-table td {{
+            padding: 2.5px 4px;
+            border: 1px solid #e2effe;
+            color: #334155;
+        }}
+
+        .nbr-table td.col-lbl {{
+            text-align: left;
+            font-weight: 600;
+            color: #0f172a;
+            background: #f8fbff;
+            padding-left: 5px;
+        }}
     </style>
     <script language="javascript">
         var ordemFerramentas = [
@@ -647,6 +761,7 @@ def abrir_tela_formas():
             "corrigir_vazios",
             "inverter_e_organizar",
             "mudanca_secao_pilares",
+            "pilares_poligonais",
             "criar_cotas"
         ];
 
@@ -670,15 +785,49 @@ def abrir_tela_formas():
             "mudanca_secao_pilares": {{
                 titulo: "Detalhe Mudan\u00e7a de Se\u00e7\u00e3o Pilares",
                 desc: "Detecta pilares com redu\u00e7\u00e3o de se\u00e7\u00e3o, agrupa pilares id\u00eanticos e desenha o quadro lateral ampliado em escala 1:25 j\u00e1 cotado."
+            }},
+            "pilares_poligonais": {{
+                titulo: "Pilares Poligonais",
+                desc: "Detecta pilares poligonais (L, U, T, etc.) com ponto de CG (N\u00edvel 242), copia para a lateral em quadro organizado e gera toda a cotagem construtiva."
+            }}
+        }};
+
+        var ordemTabelas = [
+            "convencao_pilares",
+            "tabela_caa",
+            "resumo_quantitativo",
+            "corte_esquematico"
+        ];
+
+        var tabelasInfo = {{
+            "convencao_pilares": {{
+                titulo: "Conven\u00e7\u00e3o de Pilares",
+                desc: "Desenha a legenda padr\u00e3o dos pilares (NASCE, CONTINUA, MORRE e REDUZ) no estilo do escrit\u00f3rio."
+            }},
+            "tabela_caa": {{
+                titulo: "Classe de Agressividade (CAA)",
+                desc: "L\u00ea CAA, cobrimentos (vigas, pilares e lajes) e fck direto do EDIFICIO.DAT e aplica a rela\u00e7\u00e3o a/c da Tabela 7.1 (NBR 6118)."
+            }},
+            "resumo_quantitativo": {{
+                titulo: "Resumo de Quantitativo",
+                desc: "Extrai do RESEST.DAT a \u00e1rea de f\u00f4rmas (m\u00b2) e o volume de concreto (m\u00b3) de Vigas, Pilares, Lajes e Totais."
+            }},
+            "corte_esquematico": {{
+                titulo: "Corte Esquem\u00e1tico",
+                desc: "Desenha todos os pavimentos do EDIFICIO.DAT com p\u00e9-direito, cotas acumuladas e destaque em amarelo no pavimento atual."
             }}
         }};
 
         var selecionadas = {{}};
+        var selecionadasTabelas = {{}};
+        var pastaDatManual = "";
+        var abaAtual = "ferramentas";
         var ultimaFerramenta = "linha_de_corte";
+        var ultimaTabela = "convencao_pilares";
 
         function initDialog() {{
             try {{
-                var w = 860, h = 560;
+                var w = 880, h = 650;
                 window.resizeTo(w, h);
                 window.moveTo(
                     Math.max(0, Math.floor((screen.availWidth - w) / 2)),
@@ -690,6 +839,7 @@ def abrir_tela_formas():
         }}
 
         function trocarAba(aba) {{
+            abaAtual = aba;
             var tabF = document.getElementById("tab-ferramentas");
             var tabT = document.getElementById("tab-tabelas");
             var paneF = document.getElementById("pane-ferramentas");
@@ -700,8 +850,7 @@ def abrir_tela_formas():
                 tabT.className = "folder-tab active";
                 paneF.className = "tab-pane";
                 paneT.className = "tab-pane active";
-                document.getElementById("prev-title").innerText = "Tabelas";
-                document.getElementById("prev-desc").innerText = "Se\u00e7\u00e3o dedicada \u00e0s tabelas de f\u00f4rmas. As op\u00e7\u00f5es ser\u00e3o adicionadas em breve.";
+                mostrarPreviewTabela(ultimaTabela);
             }} else {{
                 tabF.className = "folder-tab active";
                 tabT.className = "folder-tab";
@@ -719,10 +868,25 @@ def abrir_tela_formas():
             document.getElementById("prev-desc").innerText = info.desc;
         }}
 
+        function mostrarPreviewTabela(chave) {{
+            var info = tabelasInfo[chave];
+            if (!info) return;
+            ultimaTabela = chave;
+            document.getElementById("prev-title").innerText = info.titulo;
+            document.getElementById("prev-desc").innerText = info.desc;
+        }}
+
         function alternarItem(acao, el) {{
             selecionadas[acao] = !selecionadas[acao];
             el.className = selecionadas[acao] ? "menu-item selected" : "menu-item";
             mostrarPreview(acao);
+            atualizarBotaoExecutar();
+        }}
+
+        function alternarTabela(chave, el) {{
+            selecionadasTabelas[chave] = !selecionadasTabelas[chave];
+            el.className = selecionadasTabelas[chave] ? "menu-item selected" : "menu-item";
+            mostrarPreviewTabela(chave);
             atualizarBotaoExecutar();
         }}
 
@@ -740,6 +904,33 @@ def abrir_tela_formas():
             atualizarBotaoExecutar();
         }}
 
+        function alternarTodasTabelas() {{
+            var qtd = contarTabelasSelecionadas();
+            var marcar = (qtd < ordemTabelas.length);
+            for (var i = 0; i < ordemTabelas.length; i++) {{
+                var k = ordemTabelas[i];
+                selecionadasTabelas[k] = marcar;
+                var el = document.getElementById("btn-tab-" + k);
+                if (el) {{
+                    el.className = marcar ? "menu-item selected" : "menu-item";
+                }}
+            }}
+            atualizarBotaoExecutar();
+        }}
+
+        function selecionarPastaDat() {{
+            try {{
+                var shell = new ActiveXObject("Shell.Application");
+                var folder = shell.BrowseForFolder(0, "Selecione a pasta raiz do Edif\u00edcio TQS (onde est\u00e1 o EDIFICIO.DAT)", 0, 0);
+                if (folder && folder.Self && folder.Self.Path) {{
+                    pastaDatManual = folder.Self.Path;
+                    document.getElementById("lbl-dat-path").innerText = pastaDatManual;
+                }}
+            }} catch (e) {{
+                alert("N\u00e3o foi poss\u00edvel abrir o seletor de pastas: " + e.message);
+            }}
+        }}
+
         function contarSelecionadas() {{
             var n = 0;
             for (var i = 0; i < ordemFerramentas.length; i++) {{
@@ -748,38 +939,57 @@ def abrir_tela_formas():
             return n;
         }}
 
+        function contarTabelasSelecionadas() {{
+            var n = 0;
+            for (var i = 0; i < ordemTabelas.length; i++) {{
+                if (selecionadasTabelas[ordemTabelas[i]]) n++;
+            }}
+            return n;
+        }}
+
         function atualizarBotaoExecutar() {{
-            var n = contarSelecionadas();
+            var nf = contarSelecionadas();
+            var nt = contarTabelasSelecionadas();
+            var total = nf + nt;
             var btn = document.getElementById("btn-executar");
             var btnAll = document.getElementById("btn-toggle-all");
-            if (n === 0) {{
+            var btnAllT = document.getElementById("btn-toggle-all-tab");
+            if (total === 0) {{
                 btn.innerText = "Executar";
                 btn.className = "btn-run disabled";
-            }} else if (n === 1) {{
+            }} else if (total === 1) {{
                 btn.innerText = "Executar (1)";
                 btn.className = "btn-run";
             }} else {{
-                btn.innerText = "Executar (" + n + ")";
+                btn.innerText = "Executar (" + total + ")";
                 btn.className = "btn-run";
             }}
-            btnAll.innerText = (n === ordemFerramentas.length) ? "Limpar sele\u00e7\u00e3o" : "Selecionar tudo";
+            if (btnAll) btnAll.innerText = (nf === ordemFerramentas.length) ? "Limpar sele\u00e7\u00e3o" : "Selecionar tudo";
+            if (btnAllT) btnAllT.innerText = (nt === ordemTabelas.length) ? "Limpar sele\u00e7\u00e3o" : "Selecionar tudo";
+        }}
+
+        function _escJson(s) {{
+            return String(s || "").replace(/\\\\/g, "\\\\\\\\").replace(/"/g, '\\\\"');
         }}
 
         function confirmarExecucao() {{
             var lista = [];
             for (var i = 0; i < ordemFerramentas.length; i++) {{
                 var k = ordemFerramentas[i];
-                if (selecionadas[k]) {{
-                    lista.push('"' + k + '"');
-                }}
+                if (selecionadas[k]) lista.push('"' + k + '"');
             }}
-            if (lista.length === 0) {{
+            var listaTab = [];
+            for (var j = 0; j < ordemTabelas.length; j++) {{
+                var kt = ordemTabelas[j];
+                if (selecionadasTabelas[kt]) listaTab.push('"' + kt + '"');
+            }}
+            if (lista.length === 0 && listaTab.length === 0) {{
                 return;
             }}
             try {{
                 var fso = new ActiveXObject("Scripting.FileSystemObject");
                 var f = fso.CreateTextFile("{json_js}", true);
-                f.WriteLine('{{"acoes":[' + lista.join(",") + ']}}');
+                f.WriteLine('{{"acoes":[' + lista.join(",") + '],"tabelas":[' + listaTab.join(",") + '],"pasta_dat":"' + _escJson(pastaDatManual) + '"}}');
                 f.Close();
                 window.close();
             }} catch (e) {{
@@ -861,7 +1071,7 @@ def abrir_tela_formas():
                                 <div class="item-icon">&#9986;</div>
                                 <div class="item-body">
                                     <div class="item-title">Linha de Corte</div>
-                                    <div class="item-sub">Conecta marcadores de corte</div>
+                                    <div class="item-sub"></div>
                                 </div>
                                 <div class="item-check">&#10003;</div>
                             </button>
@@ -873,7 +1083,7 @@ def abrir_tela_formas():
                                 <div class="item-icon">&#8660;</div>
                                 <div class="item-body">
                                     <div class="item-title">Criar Cotas</div>
-                                    <div class="item-sub">Geral, pilares, contorno e detalhes</div>
+                                    <div class="item-sub"></div>
                                 </div>
                                 <div class="item-check">&#10003;</div>
                             </button>
@@ -885,7 +1095,7 @@ def abrir_tela_formas():
                                 <div class="item-icon">&#10006;</div>
                                 <div class="item-body">
                                     <div class="item-title">Corrigir Vazio e Indicador</div>
-                                    <div class="item-sub">Vazios, indicadores de laje e shafts</div>
+                                    <div class="item-sub"></div>
                                 </div>
                                 <div class="item-check">&#10003;</div>
                             </button>
@@ -897,7 +1107,7 @@ def abrir_tela_formas():
                                 <div class="item-icon">&#8635;</div>
                                 <div class="item-body">
                                     <div class="item-title">Inverter e Organizar</div>
-                                    <div class="item-sub">Bolinhas e anti-sobreposi&ccedil;&atilde;o</div>
+                                    <div class="item-sub"></div>
                                 </div>
                                 <div class="item-check">&#10003;</div>
                             </button>
@@ -909,7 +1119,19 @@ def abrir_tela_formas():
                                 <div class="item-icon">&#9635;</div>
                                 <div class="item-body">
                                     <div class="item-title">Mudan&ccedil;a de Se&ccedil;&atilde;o Pilares</div>
-                                    <div class="item-sub">Quadro lateral ampliado 1:25</div>
+                                    <div class="item-sub"></div>
+                                </div>
+                                <div class="item-check">&#10003;</div>
+                            </button>
+
+                            <button id="btn-pilares_poligonais" class="menu-item"
+                                onmouseover="mostrarPreview('pilares_poligonais')"
+                                onclick="alternarItem('pilares_poligonais', this)"
+                                ondblclick="executarUnica('pilares_poligonais')">
+                                <div class="item-icon">&#9633;</div>
+                                <div class="item-body">
+                                    <div class="item-title">Pilares Poligonais</div>
+                                    <div class="item-sub"></div>
                                 </div>
                                 <div class="item-check">&#10003;</div>
                             </button>
@@ -918,10 +1140,99 @@ def abrir_tela_formas():
 
                     <!-- ABA 2: TABELAS -->
                     <div id="pane-tabelas" class="tab-pane">
-                        <div class="empty-state">
-                            <div class="empty-icon">&#9638;</div>
-                            <div class="empty-title">Tabelas de F&ocirc;rmas</div>
-                            <div class="empty-desc">Espa&ccedil;o pronto para receber as op&ccedil;&otilde;es de tabelas.</div>
+                        <div class="menu-header-row">
+                            <div class="menu-header">Selecione as tabelas (lidas do .DAT)</div>
+                            <button id="btn-toggle-all-tab" class="btn-toggle-all" onclick="alternarTodasTabelas()">Selecionar tudo</button>
+                        </div>
+                        <div class="menu-list">
+                            <button id="btn-tab-convencao_pilares" class="menu-item"
+                                onmouseover="mostrarPreviewTabela('convencao_pilares')"
+                                onclick="alternarTabela('convencao_pilares', this)">
+                                <div class="item-icon">&#9641;</div>
+                                <div class="item-body">
+                                    <div class="item-title">Conven&ccedil;&atilde;o de Pilares</div>
+                                    <div class="item-sub"></div>
+                                </div>
+                                <div class="item-check">&#10003;</div>
+                            </button>
+
+                            <button id="btn-tab-tabela_caa" class="menu-item"
+                                onmouseover="mostrarPreviewTabela('tabela_caa')"
+                                onclick="alternarTabela('tabela_caa', this)">
+                                <div class="item-icon">&#9733;</div>
+                                <div class="item-body">
+                                    <div class="item-title">Classe de Agressividade (CAA)</div>
+                                    <div class="item-sub"></div>
+                                </div>
+                                <div class="item-check">&#10003;</div>
+                            </button>
+
+                            <button id="btn-tab-resumo_quantitativo" class="menu-item"
+                                onmouseover="mostrarPreviewTabela('resumo_quantitativo')"
+                                onclick="alternarTabela('resumo_quantitativo', this)">
+                                <div class="item-icon">&#9638;</div>
+                                <div class="item-body">
+                                    <div class="item-title">Resumo de Quantitativo</div>
+                                    <div class="item-sub"></div>
+                                </div>
+                                <div class="item-check">&#10003;</div>
+                            </button>
+
+                            <button id="btn-tab-corte_esquematico" class="menu-item"
+                                onmouseover="mostrarPreviewTabela('corte_esquematico')"
+                                onclick="alternarTabela('corte_esquematico', this)">
+                                <div class="item-icon">&#9776;</div>
+                                <div class="item-body">
+                                    <div class="item-title">Corte Esquem&aacute;tico</div>
+                                    <div class="item-sub"></div>
+                                </div>
+                                <div class="item-check">&#10003;</div>
+                            </button>
+                        </div>
+
+                        <!-- TABELA 7.1 COMPACTA (NBR 6118) -->
+                        <div class="nbr-box">
+                            <div class="nbr-title">Tabela 7.1 &mdash; Qualidade do Concreto <span>NBR 6118</span></div>
+                            <table class="nbr-table">
+                                <tr>
+                                    <th>Concreto</th>
+                                    <th>Tipo</th>
+                                    <th>I</th>
+                                    <th>II</th>
+                                    <th>III</th>
+                                    <th>IV</th>
+                                </tr>
+                                <tr>
+                                    <td class="col-lbl" rowspan="2">Rela&ccedil;&atilde;o a/c</td>
+                                    <td>CA</td>
+                                    <td>&le; 0,65</td>
+                                    <td>&le; 0,60</td>
+                                    <td>&le; 0,55</td>
+                                    <td>&le; 0,45</td>
+                                </tr>
+                                <tr>
+                                    <td>CP</td>
+                                    <td>&le; 0,60</td>
+                                    <td>&le; 0,55</td>
+                                    <td>&le; 0,50</td>
+                                    <td>&le; 0,45</td>
+                                </tr>
+                                <tr>
+                                    <td class="col-lbl" rowspan="2">Classe (NBR 8953)</td>
+                                    <td>CA</td>
+                                    <td>&ge; C20</td>
+                                    <td>&ge; C25</td>
+                                    <td>&ge; C30</td>
+                                    <td>&ge; C40</td>
+                                </tr>
+                                <tr>
+                                    <td>CP</td>
+                                    <td>&ge; C25</td>
+                                    <td>&ge; C30</td>
+                                    <td>&ge; C35</td>
+                                    <td>&ge; C40</td>
+                                </tr>
+                            </table>
                         </div>
                     </div>
                 </div>
@@ -950,11 +1261,15 @@ def abrir_tela_formas():
             with open(json_path, "r", encoding="utf-8") as f:
                 dados = json.load(f)
             acoes = dados.get("acoes")
-            if isinstance(acoes, list):
-                return acoes
-            acao_unica = dados.get("acao")
-            return [acao_unica] if acao_unica else []
-        return []
+            if not isinstance(acoes, list):
+                acao_unica = dados.get("acao")
+                acoes = [acao_unica] if acao_unica else []
+            tabelas = dados.get("tabelas")
+            if not isinstance(tabelas, list):
+                tabelas = []
+            pasta_dat = str(dados.get("pasta_dat") or "").strip()
+            return {"acoes": acoes, "tabelas": tabelas, "pasta_dat": pasta_dat}
+        return {"acoes": [], "tabelas": [], "pasta_dat": ""}
     finally:
         for p in (json_path, hta_path):
             if os.path.exists(p):
@@ -965,10 +1280,40 @@ def abrir_tela_formas():
 
 
 def meucmd(eag, tqsjan):
-    """Entry point principal de Formas: abre a tela moderna e executa 1 ou mais ferramentas selecionadas."""
-    acoes = abrir_tela_formas()
-    if not acoes:
+    """Entry point principal de Formas: executa fila do Painel Lateral ou abre a tela principal."""
+    import time
+    pasta_temp = os.environ.get("TEMP", os.path.dirname(os.path.abspath(__file__)))
+    fila_path = os.path.join(pasta_temp, "g3_formas_fila.json")
+    payload = None
+
+    if os.path.exists(fila_path):
+        try:
+            with open(fila_path, "r", encoding="utf-8") as f:
+                dados = json.load(f)
+            os.remove(fila_path)
+            ts = float(dados.get("ts", 0.0))
+            if (time.time() - ts) <= 20.0:
+                payload = {
+                    "acoes": dados.get("acoes") if isinstance(dados.get("acoes"), list) else [],
+                    "tabelas": dados.get("tabelas") if isinstance(dados.get("tabelas"), list) else [],
+                    "pasta_dat": str(dados.get("pasta_dat") or "").strip(),
+                    "pavimento": str(dados.get("pavimento") or "").strip(),
+                }
+        except Exception:
+            try:
+                os.remove(fila_path)
+            except Exception:
+                pass
+
+    if payload is None:
+        payload = abrir_tela_formas()
+    if not payload:
         return
+
+    acoes = payload.get("acoes") or []
+    tabelas = payload.get("tabelas") or []
+    pasta_dat = payload.get("pasta_dat") or ""
+    pavimento = payload.get("pavimento") or ""
 
     mapa_acoes = {
         "linha_de_corte": cmd_linha_de_corte,
@@ -976,11 +1321,20 @@ def meucmd(eag, tqsjan):
         "corrigir_vazios": cmd_corrigir_vazios,
         "inverter_e_organizar": cmd_inverter_e_organizar,
         "mudanca_secao_pilares": cmd_detalhe_mudanca_secao_pilares,
+        "pilares_poligonais": cmd_detalhe_pilares_poligonais,
     }
     for acao in acoes:
         fn = mapa_acoes.get(acao)
         if fn is not None:
             fn(eag, tqsjan)
+
+    if tabelas:
+        importlib.reload(tabelas_formas)
+        tabelas_formas.executar_tabelas_formas(
+            eag, tqsjan, tabelas,
+            pasta_edificio_manual=pasta_dat,
+            pavimento_manual=pavimento,
+        )
 
 
 if __name__ == "__main__":

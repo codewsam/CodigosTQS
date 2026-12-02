@@ -326,6 +326,17 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
          "Abre o painel de cotagem para Cota de Pilar, Cota Geral em 3 camadas e Cotar Detalhe."),
     ]
 
+    ORDEM_TABELAS = [
+        ("convencao_pilares", "Convenção de Pilares", "NASCE, CONTINUA, MORRE e REDUZ",
+         "Desenha a legenda padrão dos pilares no estilo do escritório."),
+        ("tabela_caa", "Classe de Agressividade (CAA)", "NBR 6118, cobrimentos, fck e a/c",
+         "Lê CAA, cobrimentos e fck direto do EDIFICIO.DAT aplicando a Tabela 7.1."),
+        ("resumo_quantitativo", "Resumo de Quantitativo", "Vigas, Pilares, Lajes e Totais",
+         "Extrai área de fôrmas e volume de concreto do RESEST.DAT do edifício."),
+        ("corte_esquematico", "Corte Esquemático", "Pavimentos, níveis e piso atual",
+         "Desenha todos os pavimentos do EDIFICIO.DAT destacando o piso atual."),
+    ]
+
     SUBMENUS_SIMPLES = {
         "escadas": (
             "Escadas",
@@ -390,6 +401,9 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         "tela": "home",          # home | formas | escadas | lajes | puncao
         "aba_formas": "ferramentas",
         "selecionadas": {},
+        "selecionadas_tabelas": {},
+        "pasta_dat": "",
+        "pavimento_dat": "",
         "hwnd_eag": hwnd_inicial,
         "visivel": True,
         "ultimo_geom": None,
@@ -600,11 +614,15 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
             _log("Erro ao disparar item menu: " + traceback.format_exc())
             lbl_status.configure(text="Erro ao disparar: %s" % str(e)[:38], fg="#dc2626")
 
-    def _disparar_acoes_formas(lista_acoes):
-        if not lista_acoes:
+    def _disparar_acoes_formas(lista_acoes, lista_tabelas=None, pasta_dat="", pavimento_dat=""):
+        lista_tabelas = lista_tabelas or []
+        if not lista_acoes and not lista_tabelas:
             return
         if modo_preview:
-            lbl_status.configure(text="Preview Formas: " + ", ".join(lista_acoes), fg=C_ACCENT)
+            lbl_status.configure(
+                text="Preview Formas: " + ", ".join(lista_acoes + lista_tabelas),
+                fg=C_ACCENT
+            )
             return
 
         hwnd = estado["hwnd_eag"] or _buscar_hwnd_eag_ativo()
@@ -619,8 +637,16 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
 
         try:
             with open(FILA_FILE, "w", encoding="utf-8") as f:
-                json.dump({"acoes": lista_acoes, "ts": time.time()}, f)
-            lbl_status.configure(text="Executando %d ferramenta(s) no TQS..." % len(lista_acoes), fg=C_ACCENT)
+                json.dump({
+                    "acoes": lista_acoes,
+                    "tabelas": lista_tabelas,
+                    "pasta_dat": pasta_dat or "",
+                    "pavimento": pavimento_dat or "",
+                    "ts": time.time(),
+                }, f)
+            qtd_tot = len(lista_acoes) + len(lista_tabelas)
+            msg_exec = "Clique na tela do TQS para inserir tabelas..." if lista_tabelas else ("Executando %d ferramenta(s) no TQS..." % qtd_tot)
+            lbl_status.configure(text=msg_exec, fg=C_ACCENT)
             root.update_idletasks()
             try:
                 _user32.SetForegroundWindow(hwnd)
@@ -630,6 +656,9 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
             for k, _, _, _ in ORDEM_FORMAS:
                 estado["selecionadas"][k] = False
                 _aplicar_estilo_card_formas(k)
+            for kt, _, _, _ in ORDEM_TABELAS:
+                estado["selecionadas_tabelas"][kt] = False
+                _aplicar_estilo_card_tabela(kt)
             _atualizar_botoes_formas()
         except Exception as e:
             _log("Erro ao disparar Formas: " + traceback.format_exc())
@@ -749,18 +778,24 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
     btn_all.pack(side="right")
 
     cards_formas = {}
+    cards_tabelas = {}
+    btn_all_tab_ref = [None]
 
     def _atualizar_desc_formas(titulo, desc):
         lbl_desc_titulo.configure(text=titulo)
         lbl_desc_txt.configure(text=desc)
 
     def _atualizar_botoes_formas():
-        n = sum(1 for k, _, _, _ in ORDEM_FORMAS if estado["selecionadas"].get(k))
+        nf = sum(1 for k, _, _, _ in ORDEM_FORMAS if estado["selecionadas"].get(k))
+        nt = sum(1 for k, _, _, _ in ORDEM_TABELAS if estado["selecionadas_tabelas"].get(k))
+        n = nf + nt
         if n == 0:
             btn_exec.configure(text="Executar", bg="#cbd5e1", fg="#f8fafc", state="disabled")
         else:
             btn_exec.configure(text="Executar (%d)" % n, bg=C_ACCENT, fg=C_WHITE, state="normal")
-        btn_all.configure(text="Limpar" if n == len(ORDEM_FORMAS) else "Selecionar tudo")
+        btn_all.configure(text="Limpar" if nf == len(ORDEM_FORMAS) else "Selecionar tudo")
+        if "btn_all_tab" in locals() or btn_all_tab_ref[0] is not None:
+            btn_all_tab_ref[0].configure(text="Limpar" if nt == len(ORDEM_TABELAS) else "Selecionar tudo")
 
     def _aplicar_estilo_card_formas(chave, hover=False):
         sel = bool(estado["selecionadas"].get(chave))
@@ -848,23 +883,118 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
     )
     lbl_desc_txt.pack(fill="x", pady=(2, 0))
 
-    empty_box = tk.Frame(
-        pane_tabs, bg=C_CARD, padx=18, pady=36,
+    # --- ABA TABELAS (4 OPCOES + SELETOR .DAT + TABELA 7.1 COMPACTA) ---
+    top_row_t = tk.Frame(pane_tabs, bg=C_WHITE)
+    top_row_t.pack(fill="x", pady=(0, 6))
+    tk.Label(
+        top_row_t, text="SELECIONE AS TABELAS (.DAT)", bg=C_WHITE, fg=C_SUBTLE,
+        font=("Segoe UI", 8, "bold")
+    ).pack(side="left")
+    btn_all_t = tk.Button(
+        top_row_t, text="Selecionar tudo", bg=C_WHITE, fg=C_ACCENT,
+        activebackground=C_CARD_HOVER, activeforeground=C_ACCENT_DARK,
+        relief="flat", bd=0, font=("Segoe UI", 8, "bold"), cursor="hand2"
+    )
+    btn_all_t.pack(side="right")
+    btn_all_tab_ref[0] = btn_all_t
+
+    def _aplicar_estilo_card_tabela(chave, hover=False):
+        sel = bool(estado["selecionadas_tabelas"].get(chave))
+        w = cards_tabelas[chave]
+        bg = C_CARD_SEL if sel else (C_CARD_HOVER if hover else C_CARD)
+        bd = C_BORDER_SEL if sel else ("#93c5fd" if hover else C_BORDER)
+        w["frame"].configure(bg=bg, highlightbackground=bd)
+        w["txt_box"].configure(bg=bg)
+        w["lbl_t"].configure(bg=bg)
+        w["lbl_s"].configure(bg=bg)
+        w["chk"].configure(
+            bg=C_ACCENT if sel else C_WHITE,
+            fg=C_WHITE,
+            highlightbackground=C_ACCENT if sel else "#cbd5e1",
+        )
+
+    def _toggle_card_tabela(chave):
+        estado["selecionadas_tabelas"][chave] = not estado["selecionadas_tabelas"].get(chave, False)
+        _aplicar_estilo_card_tabela(chave)
+        _atualizar_botoes_formas()
+
+    def _toggle_todas_tabelas():
+        n = sum(1 for k, _, _, _ in ORDEM_TABELAS if estado["selecionadas_tabelas"].get(k))
+        marcar = (n < len(ORDEM_TABELAS))
+        for k, _, _, _ in ORDEM_TABELAS:
+            estado["selecionadas_tabelas"][k] = marcar
+            _aplicar_estilo_card_tabela(k)
+        _atualizar_botoes_formas()
+
+    btn_all_t.configure(command=_toggle_todas_tabelas)
+
+    for chave, titulo, sub, desc in ORDEM_TABELAS:
+        card = tk.Frame(
+            pane_tabs, bg=C_CARD, padx=10, pady=6, cursor="hand2",
+            highlightthickness=1, highlightbackground=C_BORDER
+        )
+        card.pack(fill="x", pady=(0, 5))
+
+        txt_box = tk.Frame(card, bg=C_CARD, cursor="hand2")
+        txt_box.pack(side="left", fill="x", expand=True)
+
+        lbl_t = tk.Label(
+            txt_box, text=titulo, bg=C_CARD, fg=C_TEXT,
+            font=("Segoe UI", 9, "bold"), anchor="w", cursor="hand2"
+        )
+        lbl_t.pack(fill="x")
+
+        lbl_s = tk.Label(
+            txt_box, text=sub, bg=C_CARD, fg=C_SUBTLE,
+            font=("Segoe UI", 8), anchor="w", cursor="hand2"
+        )
+        lbl_s.pack(fill="x")
+
+        chk = tk.Label(
+            card, text="✓", bg=C_WHITE, fg=C_WHITE,
+            font=("Segoe UI", 9, "bold"), width=2, cursor="hand2",
+            highlightthickness=1, highlightbackground="#cbd5e1"
+        )
+        chk.pack(side="right", padx=(8, 0))
+
+        cards_tabelas[chave] = {
+            "frame": card, "txt_box": txt_box, "lbl_t": lbl_t, "lbl_s": lbl_s, "chk": chk
+        }
+
+        for wid in (card, txt_box, lbl_t, lbl_s, chk):
+            wid.bind("<Button-1>", lambda e, k=chave: _toggle_card_tabela(k))
+            wid.bind("<Enter>", lambda e, k=chave: _aplicar_estilo_card_tabela(k, hover=True))
+            wid.bind("<Leave>", lambda e, k=chave: _aplicar_estilo_card_tabela(k, hover=False))
+
+    # Tabela 7.1 compacta (NBR 6118)
+    nbr_box = tk.Frame(
+        pane_tabs, bg=C_WHITE, padx=6, pady=6,
         highlightthickness=1, highlightbackground=C_BORDER
     )
-    empty_box.pack(fill="both", expand=True, pady=(4, 4))
+    nbr_box.pack(fill="x", pady=(6, 2))
     tk.Label(
-        empty_box, text="▦", bg=C_BG_TOP, fg=C_ACCENT,
-        font=("Segoe UI", 18), width=3, pady=4
-    ).pack(pady=(24, 10))
-    tk.Label(
-        empty_box, text="Tabelas de Fôrmas", bg=C_CARD, fg=C_TEXT,
-        font=("Segoe UI", 10, "bold")
-    ).pack()
-    tk.Label(
-        empty_box, text="Espaço pronto para receber as opções de tabelas.",
-        bg=C_CARD, fg=C_SUBTLE, font=("Segoe UI", 8), wraplength=240, justify="center"
-    ).pack(pady=(4, 0))
+        nbr_box, text="Tabela 7.1 — Qualidade do Concreto (NBR 6118)",
+        bg=C_WHITE, fg=C_TEXT, font=("Segoe UI", 8, "bold"), anchor="w"
+    ).pack(fill="x", pady=(0, 4))
+
+    nbr_grid = tk.Frame(nbr_box, bg=C_BORDER)
+    nbr_grid.pack(fill="x")
+    linhas_nbr = [
+        ("Concreto", "Tipo", "I", "II", "III", "IV"),
+        ("a/c", "CA", "≤0,65", "≤0,60", "≤0,55", "≤0,45"),
+        ("a/c", "CP", "≤0,60", "≤0,55", "≤0,50", "≤0,45"),
+        ("Classe", "CA", "≥C20", "≥C25", "≥C30", "≥C40"),
+        ("Classe", "CP", "≥C25", "≥C30", "≥C35", "≥C40"),
+    ]
+    for r_i, row_vals in enumerate(linhas_nbr):
+        is_hdr = (r_i == 0)
+        for c_i, val in enumerate(row_vals):
+            bg_c = C_BG_TOP if is_hdr else (C_CARD if c_i == 0 else C_WHITE)
+            fg_c = C_TEXT if (is_hdr or c_i == 0) else C_MUTED
+            fnt = ("Segoe UI", 7, "bold") if (is_hdr or c_i == 0) else ("Segoe UI", 7)
+            lbl = tk.Label(nbr_grid, text=val, bg=bg_c, fg=fg_c, font=fnt, padx=2, pady=2)
+            lbl.grid(row=r_i, column=c_i, sticky="nsew", padx=(0, 1), pady=(0, 1))
+            nbr_grid.grid_columnconfigure(c_i, weight=1)
 
     def _trocar_aba_formas(aba):
         estado["aba_formas"] = aba
@@ -884,8 +1014,14 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
     _trocar_aba_formas("ferramentas")
 
     def _executar_selecionadas_formas():
-        lista = [k for k, _, _, _ in ORDEM_FORMAS if estado["selecionadas"].get(k)]
-        _disparar_acoes_formas(lista)
+        lista_f = [k for k, _, _, _ in ORDEM_FORMAS if estado["selecionadas"].get(k)]
+        lista_t = [k for k, _, _, _ in ORDEM_TABELAS if estado["selecionadas_tabelas"].get(k)]
+        _disparar_acoes_formas(
+            lista_f,
+            lista_tabelas=lista_t,
+            pasta_dat=estado.get("pasta_dat", ""),
+            pavimento_dat=estado.get("pavimento_dat", ""),
+        )
 
     btn_exec.configure(command=_executar_selecionadas_formas)
 
