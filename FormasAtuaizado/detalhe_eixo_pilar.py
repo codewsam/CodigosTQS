@@ -371,11 +371,19 @@ def cmd_detalhe_eixo_pilar(eag, tqsjan):
                     w = bx[2] - bx[0]
                     h = bx[3] - bx[1]
                     if 8.0 <= w <= 600.0 and 8.0 <= h <= 600.0:
+                        # Conta vertices unicos para distinguir retangular (4) de poligonal (>4)
+                        pts_u = []
+                        for px_u, py_u in pts:
+                            if not pts_u or abs(px_u - pts_u[-1][0]) > 0.2 or abs(py_u - pts_u[-1][1]) > 0.2:
+                                pts_u.append((px_u, py_u))
+                        if len(pts_u) > 1 and abs(pts_u[0][0] - pts_u[-1][0]) <= 0.2 and abs(pts_u[0][1] - pts_u[-1][1]) <= 0.2:
+                            pts_u.pop()
                         pilares.append({
                             "lvl": dwg.iterator.level,
                             "bx": bx,
                             "cx": 0.5 * (bx[0] + bx[2]),
                             "cy": 0.5 * (bx[1] + bx[3]),
+                            "eh_poligonal": len(pts_u) > 4,
                         })
                         conc_ymin = min(conc_ymin, bx[1])
                         conc_ymax = max(conc_ymax, bx[3])
@@ -416,6 +424,46 @@ def cmd_detalhe_eixo_pilar(eag, tqsjan):
             dy = max(0.0, a[1] - b[3], b[1] - a[3])
             return math.hypot(dx, dy)
 
+        # Coleta textos existentes de chamada na planta (ex: DET"A", DET. "D") para respeitar a letra exata
+        dets_planta = []  # (tx, ty, letra)
+        for lvl, col, h, tx, ty, txt in txts_all:
+            if planta_xmin - 150.0 <= tx <= planta_xmax + 150.0 and planta_ymin - 150.0 <= ty <= planta_ymax + 150.0:
+                m_det = re.match(r'^DET\.?\s*"\s*([A-Z]+)\s*"$', txt.strip().upper())
+                if m_det:
+                    dets_planta.append((tx, ty, m_det.group(1)))
+
+        def _letra_na_planta(px_ref, py_ref):
+            melhor_l = ""
+            melhor_d = 260.0
+            for dx_t, dy_t, lt in dets_planta:
+                d = math.hypot(dx_t - px_ref, dy_t - py_ref)
+                if d < melhor_d:
+                    melhor_d = d
+                    melhor_l = lt
+            return melhor_l
+
+        # Coleta textos numericos de cota na planta (niveis 216/221) com valor < 5.0 cm
+        # para confirmar que o pilar realmente possui cota de excentricidade naquele eixo
+        cotas_pequenas = []
+        for lvl, col, h, tx, ty, txt in txts_all:
+            if lvl in (216, 221) and planta_xmin <= tx <= planta_xmax and planta_ymin <= ty <= planta_ymax:
+                s_num = txt.replace(",", ".").strip()
+                if re.match(r"^\d+(\.\d+)?$", s_num):
+                    try:
+                        val_c = float(s_num)
+                        if 0.1 <= val_c < 4.95:
+                            cotas_pequenas.append((tx, ty, val_c))
+                    except Exception:
+                        pass
+
+        def _tem_cota_na_planta(px_ref, py_ref, val_abs):
+            if not cotas_pequenas:
+                return True  # Fallback se a planta ainda nao tiver cotas de eixo
+            for cx_t, cy_t, vc in cotas_pequenas:
+                if abs(vc - val_abs) <= 0.25 and math.hypot(cx_t - px_ref, cy_t - py_ref) <= 130.0:
+                    return True
+            return False
+
         # 3. Detecta todos os pilares com excentricidade 0.1 <= |dist| < 4.95 cm
         # Filtra pilares validos dentro da planta principal
         pilares_planta = [
@@ -430,11 +478,12 @@ def cmd_detalhe_eixo_pilar(eag, tqsjan):
             bx = pil["bx"]
             cx, cy = pil["cx"], pil["cy"]
 
-            # Usa CG real (nivel 242) se existir dentro do pilar
-            for cgx, cgy in cgs_242:
-                if _ponto_em_bbox(cgx, cgy, bx, margem=2.0):
-                    cx, cy = cgx, cgy
-                    break
+            # Usa CG (nivel 242) apenas para pilares poligonais; em pilares retangulares o eixo e o centro geometrico
+            if pil.get("eh_poligonal"):
+                for cgx, cgy in cgs_242:
+                    if _ponto_em_bbox(cgx, cgy, bx, margem=2.0):
+                        cx, cy = cgx, cgy
+                        break
 
             # Acha o nome do pilar mais proximo usando distancia real de bbox-a-bbox
             # e penalizando textos que estejam mais perto de um pilar vizinho (caso de junta / pilares gemeos P8A/P21B)
@@ -462,7 +511,7 @@ def cmd_detalhe_eixo_pilar(eag, tqsjan):
             for yh, ex1, ex2 in eixos_h:
                 if (ex1 - 60.0) <= cx <= (ex2 + 60.0) and (bx[1] - 5.0) <= yh <= (bx[3] + 5.0):
                     dy = cy - yh
-                    if 0.1 <= abs(dy) < 4.95:
+                    if 0.1 <= abs(dy) < 4.95 and _tem_cota_na_planta(cx, yh, abs(dy)):
                         ne = _nome_do_eixo("H", yh)
                         chave = ("H", ne, round(cx / 30.0), round(yh / 30.0), round(dy, 1))
                         if chave not in chaves_vistas:
@@ -480,7 +529,7 @@ def cmd_detalhe_eixo_pilar(eag, tqsjan):
             for xv, ey1, ey2 in eixos_v:
                 if (ey1 - 60.0) <= cy <= (ey2 + 60.0) and (bx[0] - 5.0) <= xv <= (bx[2] + 5.0):
                     dx = cx - xv
-                    if 0.1 <= abs(dx) < 4.95:
+                    if 0.1 <= abs(dx) < 4.95 and _tem_cota_na_planta(xv, cy, abs(dx)):
                         ne = _nome_do_eixo("V", xv)
                         chave = ("V", ne, round(xv / 30.0), round(cy / 30.0), round(dx, 1))
                         if chave not in chaves_vistas:
@@ -498,8 +547,28 @@ def cmd_detalhe_eixo_pilar(eag, tqsjan):
             eag.msg.Print("G3 Plugins [Detalhe Eixo Pilar]: Nenhum pilar com excentricidade menor que 5 cm encontrado.")
             return
 
-        # Ordena de cima para baixo e da esquerda para a direita na planta
-        itens.sort(key=lambda it: (-round(it["py"] / 150.0), it["px"]))
+        # Associa cada item a sua letra exata da planta (DET"A", DET"B", ...), se existir
+        usadas = set()
+        for it in itens:
+            lt = _letra_na_planta(it["px"], it["py"])
+            it["letra"] = lt
+            if lt:
+                usadas.add(lt)
+
+        # Para eventuais itens sem DET"..." na planta, atribui a proxima letra livre
+        itens_sem = [it for it in itens if not it["letra"]]
+        itens_sem.sort(key=lambda it: (-round(it["py"] / 150.0), it["px"]))
+        prox_idx = 0
+        for it in itens_sem:
+            while _letra_detalhe(prox_idx) in usadas:
+                prox_idx += 1
+            lt = _letra_detalhe(prox_idx)
+            it["letra"] = lt
+            usadas.add(lt)
+            prox_idx += 1
+
+        # Ordena em ordem alfabetica exata das letras (A, B, C, D, E, F, G...)
+        itens.sort(key=lambda it: (len(it["letra"]), it["letra"]))
 
         # 4. Posicionamento dos circulos ampliados a direita do desenho (grade de 3 colunas)
         x_base = (dwg_xmax if dwg_xmax > float("-inf") else 0.0) + 240.0
@@ -525,7 +594,7 @@ def cmd_detalhe_eixo_pilar(eag, tqsjan):
             )
 
             for idx, it in enumerate(itens):
-                letra = _letra_detalhe(idx)
+                letra = it["letra"]
 
                 # Detalhe circular ampliado apenas na lateral direita (sem criar nada dentro da planta)
                 col_i = idx % cols
@@ -542,8 +611,8 @@ def cmd_detalhe_eixo_pilar(eag, tqsjan):
 
         tqsjan.Regen()
         eag.msg.Print(
-            "G3 Plugins [Detalhe Eixo Pilar]: %d detalhe(s) gerado(s) (DET. \"A\" a DET. \"%s\")!"
-            % (len(itens), _letra_detalhe(len(itens) - 1))
+            "G3 Plugins [Detalhe Eixo Pilar]: %d detalhe(s) gerado(s) (%s)!"
+            % (len(itens), ", ".join('DET. "%s"' % it["letra"] for it in itens))
         )
     except Exception as e:
         TQSUtil.ShowException(e)
