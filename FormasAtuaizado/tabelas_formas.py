@@ -514,20 +514,26 @@ def ler_dados_edificio(caminho_dwg="", pasta_edificio_manual="", pavimento_manua
             if alvo.get("tem_cubeta") and area_est > 0.0:
                 lf = area_est
 
-            # Arredondamento automatico no padrao G3 (multiplos de 0.5: 0.1..0.2->0, 0.3..0.7->0.5, 0.8..0.9->1.0)
-            vf = cotas_helper.arredondar_valor_cota(vf)
-            vc = cotas_helper.arredondar_valor_cota(vc)
-            pf = cotas_helper.arredondar_valor_cota(pf)
-            pc = cotas_helper.arredondar_valor_cota(pc)
-            lf = cotas_helper.arredondar_valor_cota(lf)
-            lc = cotas_helper.arredondar_valor_cota(lc)
+            # Arredondamento: area de forma -> proximo inteiro (ceil); volume de concreto -> proximo 0.05 (ceil em 0.05)
+            def _prox_inteiro(v):
+                return float(math.ceil(round(v, 4) - 1e-9)) if v > 1e-9 else 0.0
+
+            def _prox_005(v):
+                return math.ceil(round(v, 4) * 20.0 - 1e-9) / 20.0 if v > 1e-9 else 0.0
+
+            vf = _prox_inteiro(vf)
+            pf = _prox_inteiro(pf)
+            lf = _prox_inteiro(lf)
+            vc = _prox_005(vc)
+            pc = _prox_005(pc)
+            lc = _prox_005(lc)
 
             dados["quant"] = {
                 "vig_forma": vf, "vig_conc": vc,
                 "pil_forma": pf, "pil_conc": pc,
                 "laj_forma": lf, "laj_conc": lc,
-                "tot_forma": cotas_helper.arredondar_valor_cota(vf + pf + lf),
-                "tot_conc": cotas_helper.arredondar_valor_cota(vc + pc + lc),
+                "tot_forma": vf + pf + lf,
+                "tot_conc": round(vc + pc + lc, 2),
             }
             dados["tem_quant"] = True
 
@@ -780,12 +786,10 @@ def _desenhar_tabela_caa(dwg, x0, y_topo, dados, largura=540.0):
     _desenhar_texto(dwg, x0 + 22.0, y2 - 66.0, 10.0, "VIGAS: %scm" % _fmt_br_virgula(dados.get("cobr_viga", 3.0), 1), lvl=243, col=9)
     _desenhar_texto(dwg, x0 + 22.0, y2 - 86.0, 10.0, "LAJES: %scm" % _fmt_br_virgula(dados.get("cobr_laje", 2.5), 1), lvl=243, col=9)
 
-    # Celula Inferior Direita: Fator a/c (Tabela 7.1) + fck adotado (.DAT)
-    _desenhar_texto(dwg, x_mid + 16.0, y2 - 24.0, 11.5, "FATOR ÁGUA/CIMENTO", lvl=243, col=9)
-    _desenhar_texto(dwg, x_mid + 16.0, y2 - 44.0, 11.5, "DO CONCRETO:", lvl=243, col=9)
-    _desenhar_texto(dwg, x_mid + 88.0, y2 - 70.0, 11.0, "a/c <= %s" % caa_info["ac_ca"], lvl=243, col=9)
-    fck_txt = dados.get("fck_pav") or caa_info["fck_min_ca"]
-    _desenhar_texto(dwg, x_mid + 70.0, y2 - 92.0, 10.0, "CONCRETO: %s" % fck_txt, lvl=243, col=9)
+    # Celula Inferior Direita: Fator a/c (Tabela 7.1)
+    _desenhar_texto(dwg, x_mid + 16.0, y2 - 26.0, 11.5, "FATOR ÁGUA/CIMENTO", lvl=243, col=9)
+    _desenhar_texto(dwg, x_mid + 16.0, y2 - 46.0, 11.5, "DO CONCRETO:", lvl=243, col=9)
+    _desenhar_texto(dwg, x_mid + 88.0, y2 - 78.0, 11.0, "a/c <= %s" % caa_info["ac_ca"], lvl=243, col=9)
 
     return y3 - 38.0
 
@@ -841,9 +845,11 @@ def _desenhar_resumo_quantitativo(dwg, x0, y_topo, dados, largura=540.0):
 
         y_cur = y_tab_r2 - 22.0
 
-    # Nota de rodape
-    _desenhar_texto(dwg, x0 + 26.0, y_cur - 12.0, 11.0, "*CONFERIR QUANTITATIVOS NA OBRA", lvl=243, col=9)
-    return y_cur - 55.0
+    # Notas de rodape
+    _desenhar_texto(dwg, x0 + 18.0, y_cur - 12.0, 10.5, "*CONFERIR QUANTITATIVOS NA OBRA", lvl=243, col=9)
+    _desenhar_texto(dwg, x0 + 18.0, y_cur - 30.0, 9.5, "*QUANTITATIVOS LEVANTADOS SEM CONSIDERAR", lvl=243, col=9)
+    _desenhar_texto(dwg, x0 + 28.0, y_cur - 46.0, 9.5, "PERDAS OPERACIONAIS OU ACRÉSCIMOS", lvl=243, col=9)
+    return y_cur - 82.0
 
 
 def _importar_esquema_grafico_espacial(dwg, x0, y_topo, caminho_esquema, pavimento_atual="", largura=540.0):

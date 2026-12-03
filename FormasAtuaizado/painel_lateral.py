@@ -313,7 +313,7 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
 
     ORDEM_FORMAS = [
         ("linha_de_corte", "Linha de Corte", "Conecta marcadores de corte",
-         "Conecta automaticamente os pares de marcadores ($CORTEA) ou permite traçar por 2 pontos."),
+         "Cria a linha de corte"),
         ("corrigir_vazios", "Corrigir Vazio e Indicador", "Vazios, indicadores de laje e shafts",
          "Corrige as linhas em X de vazios, remove setas de direção de laje e fecha shafts."),
         ("inverter_e_organizar", "Inverter e Organizar", "Bolinhas e anti-sobreposição",
@@ -398,7 +398,7 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
 
     estado = {
         "expandido": True,
-        "tela": "home",          # home | formas | escadas | lajes | puncao
+        "tela": "home",          # home | formas | escadas | lajes | puncao | pdf
         "aba_formas": "ferramentas",
         "selecionadas": {},
         "selecionadas_tabelas": {},
@@ -406,6 +406,8 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         "pavimento_dat": "",
         "hwnd_eag": hwnd_inicial,
         "visivel": True,
+        "em_dialogo": False,
+        "pdf_largura": 520,
         "ultimo_geom": None,
         "ultimo_dwg": "",
         "sem_eag_ticks": 0,
@@ -681,6 +683,7 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         ("Armação de Punção", "Copiar e transportar pilar da planta", "abrir", "puncao"),
         ("Arredondar Valor Cota", "Padroniza cotas reais em múltiplos de 0.5", "cmd", "Arredondar Valor Cota"),
         ("Como Usar", "Abre o manual completo dos plugins", "cmd", "Como Usar"),
+        ("Visualizar PDF", "Fixa um arquivo PDF na lateral do TQS", "abrir", "pdf"),
     ]
 
     def _criar_card_nav(parent, titulo, sub, on_click, seta="›"):
@@ -805,7 +808,6 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         w["frame"].configure(bg=bg, highlightbackground=bd)
         w["txt_box"].configure(bg=bg)
         w["lbl_t"].configure(bg=bg)
-        w["lbl_s"].configure(bg=bg)
         w["chk"].configure(
             bg=C_ACCENT if sel else C_WHITE,
             fg=C_WHITE,
@@ -830,7 +832,7 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
 
     for chave, titulo, sub, desc in ORDEM_FORMAS:
         card = tk.Frame(
-            pane_ferr, bg=C_CARD, padx=10, pady=7, cursor="hand2",
+            pane_ferr, bg=C_CARD, padx=12, pady=9, cursor="hand2",
             highlightthickness=1, highlightbackground=C_BORDER
         )
         card.pack(fill="x", pady=(0, 6))
@@ -844,12 +846,6 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         )
         lbl_t.pack(fill="x")
 
-        lbl_s = tk.Label(
-            txt_box, text=sub, bg=C_CARD, fg=C_SUBTLE,
-            font=("Segoe UI", 8), anchor="w", cursor="hand2"
-        )
-        lbl_s.pack(fill="x")
-
         chk = tk.Label(
             card, text="✓", bg=C_WHITE, fg=C_WHITE,
             font=("Segoe UI", 9, "bold"), width=2, cursor="hand2",
@@ -858,10 +854,10 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         chk.pack(side="right", padx=(8, 0))
 
         cards_formas[chave] = {
-            "frame": card, "txt_box": txt_box, "lbl_t": lbl_t, "lbl_s": lbl_s, "chk": chk
+            "frame": card, "txt_box": txt_box, "lbl_t": lbl_t, "chk": chk
         }
 
-        for wid in (card, txt_box, lbl_t, lbl_s, chk):
+        for wid in (card, txt_box, lbl_t, chk):
             wid.bind("<Button-1>", lambda e, k=chave, t=titulo, d=desc: _toggle_card_formas(k, t, d))
             wid.bind("<Double-Button-1>", lambda e, k=chave: _disparar_acoes_formas([k]))
             wid.bind("<Enter>", lambda e, k=chave, t=titulo, d=desc: (_aplicar_estilo_card_formas(k, hover=True), _atualizar_desc_formas(t, d)))
@@ -906,7 +902,6 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         w["frame"].configure(bg=bg, highlightbackground=bd)
         w["txt_box"].configure(bg=bg)
         w["lbl_t"].configure(bg=bg)
-        w["lbl_s"].configure(bg=bg)
         w["chk"].configure(
             bg=C_ACCENT if sel else C_WHITE,
             fg=C_WHITE,
@@ -930,10 +925,10 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
 
     for chave, titulo, sub, desc in ORDEM_TABELAS:
         card = tk.Frame(
-            pane_tabs, bg=C_CARD, padx=10, pady=6, cursor="hand2",
+            pane_tabs, bg=C_CARD, padx=12, pady=8, cursor="hand2",
             highlightthickness=1, highlightbackground=C_BORDER
         )
-        card.pack(fill="x", pady=(0, 5))
+        card.pack(fill="x", pady=(0, 6))
 
         txt_box = tk.Frame(card, bg=C_CARD, cursor="hand2")
         txt_box.pack(side="left", fill="x", expand=True)
@@ -944,12 +939,6 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         )
         lbl_t.pack(fill="x")
 
-        lbl_s = tk.Label(
-            txt_box, text=sub, bg=C_CARD, fg=C_SUBTLE,
-            font=("Segoe UI", 8), anchor="w", cursor="hand2"
-        )
-        lbl_s.pack(fill="x")
-
         chk = tk.Label(
             card, text="✓", bg=C_WHITE, fg=C_WHITE,
             font=("Segoe UI", 9, "bold"), width=2, cursor="hand2",
@@ -958,10 +947,10 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         chk.pack(side="right", padx=(8, 0))
 
         cards_tabelas[chave] = {
-            "frame": card, "txt_box": txt_box, "lbl_t": lbl_t, "lbl_s": lbl_s, "chk": chk
+            "frame": card, "txt_box": txt_box, "lbl_t": lbl_t, "chk": chk
         }
 
-        for wid in (card, txt_box, lbl_t, lbl_s, chk):
+        for wid in (card, txt_box, lbl_t, chk):
             wid.bind("<Button-1>", lambda e, k=chave: _toggle_card_tabela(k))
             wid.bind("<Enter>", lambda e, k=chave: _aplicar_estilo_card_tabela(k, hover=True))
             wid.bind("<Leave>", lambda e, k=chave: _aplicar_estilo_card_tabela(k, hover=False))
@@ -1068,9 +1057,422 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         views_simples[chave_v] = (titulo_v, vf)
 
     # ==========================================================================
+    # TELA 5: VISUALIZAR PDF (FIXADO NA LATERAL DO TQS)
+    # ==========================================================================
+    view_pdf = tk.Frame(content_host, bg=C_WHITE, padx=10, pady=8)
+
+    pdf_state = {
+        "doc": None,
+        "path": "",
+        "page": 0,
+        "total": 0,
+        "zoom": 1.0,
+        "modo": "pagina",        # "pagina" | "rolar"
+        "photo": None,
+        "photos_lista": [],
+        "page_offsets": [],      # [(y_top, y_bot), ...] no modo rolar
+        "total_h": 1,
+        "img_id": None,
+        "drag_x": 0,
+        "drag_y": 0,
+    }
+
+    # Barra superior do visualizador (arquivo + abrir + alargar)
+    pdf_bar1 = tk.Frame(
+        view_pdf, bg=C_CARD, padx=8, pady=6,
+        highlightthickness=1, highlightbackground=C_BORDER
+    )
+    pdf_bar1.pack(fill="x", pady=(0, 6))
+
+    lbl_pdf_nome = tk.Label(
+        pdf_bar1, text="Nenhum PDF selecionado", bg=C_CARD, fg=C_TEXT,
+        font=("Segoe UI", 9, "bold"), anchor="w"
+    )
+    lbl_pdf_nome.pack(side="left", fill="x", expand=True)
+
+    def _rotulo_largura_pdf(larg):
+        if larg >= 680:
+            return "↔ Compactar"
+        if larg <= 400:
+            return "↔ Normal"
+        return "↔ Alargar"
+
+    def _alternar_largura_pdf():
+        ciclo = [520, 700, 360]
+        atual = estado.get("pdf_largura", 520)
+        prox = ciclo[(ciclo.index(atual) + 1) % len(ciclo)] if atual in ciclo else 520
+        estado["pdf_largura"] = prox
+        btn_pdf_larg.configure(text=_rotulo_largura_pdf(prox))
+        estado["ultimo_geom"] = None
+        root.after(10, lambda: _atualizar_geometria())
+        root.after(60, lambda: _render_pagina_pdf(ajustar=True))
+
+    btn_pdf_larg = tk.Button(
+        pdf_bar1, text=_rotulo_largura_pdf(estado.get("pdf_largura", 520)), command=_alternar_largura_pdf,
+        bg=C_WHITE, fg=C_ACCENT, activebackground=C_CARD_HOVER, activeforeground=C_ACCENT_DARK,
+        relief="flat", bd=0, padx=9, pady=3, font=("Segoe UI", 8, "bold"), cursor="hand2",
+        highlightthickness=1, highlightbackground=C_BORDER
+    )
+    btn_pdf_larg.pack(side="right", padx=(6, 0))
+
+    btn_pdf_abrir = tk.Button(
+        pdf_bar1, text="Abrir PDF",
+        bg=C_ACCENT, fg=C_WHITE, activebackground=C_ACCENT_DARK, activeforeground=C_WHITE,
+        relief="flat", bd=0, padx=10, pady=3, font=("Segoe UI", 8, "bold"), cursor="hand2"
+    )
+    btn_pdf_abrir.pack(side="right")
+
+    # Barra de navegacao, modo (Pagina / Rolar) e zoom
+    pdf_bar2 = tk.Frame(view_pdf, bg=C_WHITE)
+    pdf_bar2.pack(fill="x", pady=(0, 6))
+
+    def _btn_tool(parent, txt, cmd, padx=7):
+        return tk.Button(
+            parent, text=txt, command=cmd,
+            bg=C_CARD, fg=C_TEXT, activebackground=C_CARD_HOVER, activeforeground=C_ACCENT,
+            relief="flat", bd=0, padx=padx, pady=2, font=("Segoe UI", 8, "bold"), cursor="hand2",
+            highlightthickness=1, highlightbackground=C_BORDER
+        )
+
+    btn_pg_prev = _btn_tool(pdf_bar2, "◀", lambda: _mudar_pagina_pdf(-1))
+    btn_pg_prev.pack(side="left")
+
+    var_pdf_pg = tk.StringVar(value="0")
+    ent_pdf_pg = tk.Entry(
+        pdf_bar2, textvariable=var_pdf_pg, width=4, justify="center",
+        bg=C_WHITE, fg=C_TEXT, relief="flat", bd=0,
+        font=("Segoe UI", 8, "bold"),
+        highlightthickness=1, highlightbackground=C_BORDER, highlightcolor=C_ACCENT
+    )
+    ent_pdf_pg.pack(side="left", padx=(4, 2), ipady=2)
+
+    lbl_pdf_tot = tk.Label(
+        pdf_bar2, text="/ 0", bg=C_WHITE, fg=C_MUTED,
+        font=("Segoe UI", 8, "bold"), padx=2
+    )
+    lbl_pdf_tot.pack(side="left", padx=(0, 3))
+
+    btn_pg_next = _btn_tool(pdf_bar2, "▶", lambda: _mudar_pagina_pdf(1))
+    btn_pg_next.pack(side="left")
+
+    def _alternar_modo_pdf():
+        pdf_state["modo"] = "rolar" if pdf_state["modo"] == "pagina" else "pagina"
+        if pdf_state["modo"] == "rolar":
+            btn_pdf_modo.configure(
+                text="Modo: Rolar", bg=C_CARD_SEL, fg=C_ACCENT, highlightbackground=C_BORDER_SEL
+            )
+        else:
+            btn_pdf_modo.configure(
+                text="Modo: Página", bg=C_CARD, fg=C_TEXT, highlightbackground=C_BORDER
+            )
+        _render_pagina_pdf(ajustar=False)
+
+    btn_pdf_modo = tk.Button(
+        pdf_bar2, text="Modo: Página", command=_alternar_modo_pdf,
+        bg=C_CARD, fg=C_TEXT, activebackground=C_CARD_HOVER, activeforeground=C_ACCENT,
+        relief="flat", bd=0, padx=8, pady=2, font=("Segoe UI", 8, "bold"), cursor="hand2",
+        highlightthickness=1, highlightbackground=C_BORDER
+    )
+    btn_pdf_modo.pack(side="left", padx=(6, 0))
+
+    btn_z_fit = _btn_tool(pdf_bar2, "Ajustar", lambda: _set_zoom_pdf(1.0, ajustar=True), padx=8)
+    btn_z_fit.pack(side="right")
+
+    btn_z_plus = _btn_tool(pdf_bar2, "+", lambda: _mudar_zoom_pdf(1.25))
+    btn_z_plus.pack(side="right", padx=(0, 4))
+
+    lbl_pdf_zoom = tk.Label(
+        pdf_bar2, text="100%", bg=C_WHITE, fg=C_ACCENT,
+        font=("Segoe UI", 8, "bold"), width=5
+    )
+    lbl_pdf_zoom.pack(side="right", padx=2)
+
+    btn_z_minus = _btn_tool(pdf_bar2, "−", lambda: _mudar_zoom_pdf(0.8))
+    btn_z_minus.pack(side="right", padx=(0, 4))
+
+    # Area do canvas com scrollbars discretas + empty state
+    pdf_stage = tk.Frame(
+        view_pdf, bg="#e2e8f0",
+        highlightthickness=1, highlightbackground=C_BORDER
+    )
+    pdf_stage.pack(fill="both", expand=True)
+
+    pdf_vbar = tk.Scrollbar(pdf_stage, orient="vertical")
+    pdf_hbar = tk.Scrollbar(pdf_stage, orient="horizontal")
+    pdf_canvas = tk.Canvas(
+        pdf_stage, bg="#e2e8f0", highlightthickness=0, bd=0,
+        xscrollcommand=pdf_hbar.set, yscrollcommand=pdf_vbar.set,
+        cursor="fleur"
+    )
+    pdf_vbar.config(command=pdf_canvas.yview)
+    pdf_hbar.config(command=pdf_canvas.xview)
+
+    pdf_vbar.pack(side="right", fill="y")
+    pdf_hbar.pack(side="bottom", fill="x")
+    pdf_canvas.pack(side="left", fill="both", expand=True)
+
+    # Empty state centralizado antes de abrir um PDF
+    pdf_empty = tk.Frame(pdf_stage, bg=C_CARD, padx=18, pady=24, highlightthickness=1, highlightbackground=C_BORDER)
+    tk.Label(pdf_empty, text="PDF", bg=C_BG_TOP, fg=C_ACCENT, font=("Segoe UI", 12, "bold"), padx=10, pady=4).pack(pady=(6, 10))
+    tk.Label(pdf_empty, text="Nenhum PDF aberto", bg=C_CARD, fg=C_TEXT, font=("Segoe UI", 10, "bold")).pack()
+    tk.Label(
+        pdf_empty,
+        text="Selecione uma prancha ou arquitetura em PDF para deixar fixa ao lado do TQS.",
+        bg=C_CARD, fg=C_SUBTLE, font=("Segoe UI", 8), wraplength=240, justify="center"
+    ).pack(pady=(4, 12))
+    btn_pdf_empty_open = tk.Button(
+        pdf_empty, text="Selecionar arquivo PDF",
+        bg=C_ACCENT, fg=C_WHITE, activebackground=C_ACCENT_DARK, activeforeground=C_WHITE,
+        relief="flat", bd=0, padx=14, pady=6, font=("Segoe UI", 9, "bold"), cursor="hand2"
+    )
+    btn_pdf_empty_open.pack()
+    pdf_empty.place(relx=0.5, rely=0.5, anchor="center")
+
+    def _garantir_pdfium():
+        try:
+            import pypdfium2 as pdfium
+            from PIL import ImageTk
+            return pdfium, ImageTk
+        except Exception:
+            try:
+                lbl_status.configure(text="Instalando leitor de PDF...", fg=C_ACCENT)
+                root.update_idletasks()
+                subprocess.call([sys.executable, "-m", "pip", "install", "pypdfium2", "pillow", "--quiet"])
+                import pypdfium2 as pdfium
+                from PIL import ImageTk
+                return pdfium, ImageTk
+            except Exception as e:
+                lbl_status.configure(text="Instale pypdfium2 para visualizar PDF.", fg="#dc2626")
+                _log("Erro pypdfium2: " + str(e))
+                return None, None
+
+    def _atualizar_pagina_pelo_scroll():
+        if pdf_state["modo"] != "rolar" or not pdf_state["page_offsets"]:
+            return
+        try:
+            y_vis = pdf_canvas.canvasy(20)
+            for idx_p, (yt, yb) in enumerate(pdf_state["page_offsets"]):
+                if yt - 8 <= y_vis <= yb + 8:
+                    if pdf_state["page"] != idx_p:
+                        pdf_state["page"] = idx_p
+                        if root.focus_get() != ent_pdf_pg:
+                            var_pdf_pg.set(str(idx_p + 1))
+                    break
+        except Exception:
+            pass
+
+    def _rolar_ate_pagina(idx_p):
+        if pdf_state["modo"] != "rolar" or not pdf_state["page_offsets"]:
+            return
+        if 0 <= idx_p < len(pdf_state["page_offsets"]):
+            yt, _ = pdf_state["page_offsets"][idx_p]
+            frac = max(0.0, min(1.0, (yt - 6.0) / max(1.0, float(pdf_state["total_h"]))))
+            pdf_canvas.yview_moveto(frac)
+
+    def _render_pagina_pdf(ajustar=False):
+        doc = pdf_state["doc"]
+        if doc is None or pdf_state["total"] <= 0:
+            return
+        pdfium, ImageTk = _garantir_pdfium()
+        if pdfium is None:
+            return
+        try:
+            cw = max(260, pdf_canvas.winfo_width() - 16)
+            if ajustar:
+                pdf_state["zoom"] = 1.0
+
+            pdf_canvas.delete("all")
+            pdf_state["photos_lista"] = []
+            pdf_state["page_offsets"] = []
+
+            if pdf_state["modo"] == "rolar":
+                # Renderiza paginas empilhadas verticalmente para leitura continua por rolagem
+                y_cur = 8
+                max_w = cw
+                n_tot = pdf_state["total"]
+                # Limite de resolucao por pagina mais enxuto quando o PDF tem muitas paginas
+                max_side_lim = 2400.0 if n_tot <= 20 else (1600.0 if n_tot <= 60 else 1100.0)
+                for idx_p in range(n_tot):
+                    page = doc[idx_p]
+                    pw_pt, ph_pt = page.get_size()
+                    base_scale = cw / max(1.0, float(pw_pt))
+                    eff_scale = base_scale * pdf_state["zoom"]
+                    max_side = max(pw_pt * eff_scale, ph_pt * eff_scale)
+                    if max_side > max_side_lim:
+                        eff_scale *= (max_side_lim / max_side)
+                    eff_scale = max(0.15, eff_scale)
+
+                    bitmap = page.render(scale=eff_scale)
+                    pil_img = bitmap.to_pil()
+                    bitmap.close()
+                    page.close()
+
+                    photo = ImageTk.PhotoImage(pil_img)
+                    pdf_state["photos_lista"].append(photo)
+                    pdf_canvas.create_image(8, y_cur, anchor="nw", image=photo)
+                    pdf_state["page_offsets"].append((y_cur, y_cur + pil_img.height))
+                    max_w = max(max_w, pil_img.width)
+                    y_cur += pil_img.height + 12
+
+                pdf_state["total_h"] = max(1, y_cur + 8)
+                pdf_canvas.configure(scrollregion=(0, 0, max_w + 16, pdf_state["total_h"]))
+                if ajustar:
+                    pdf_canvas.xview_moveto(0.0)
+                _rolar_ate_pagina(pdf_state["page"])
+            else:
+                page = doc[pdf_state["page"]]
+                pw_pt, ph_pt = page.get_size()
+                base_scale = cw / max(1.0, float(pw_pt))
+                eff_scale = base_scale * pdf_state["zoom"]
+                # Limita resolucao maxima para evitar estouro de RAM em pranchas A0 gigantes
+                max_side = max(pw_pt * eff_scale, ph_pt * eff_scale)
+                if max_side > 4200.0:
+                    eff_scale *= (4200.0 / max_side)
+                eff_scale = max(0.15, eff_scale)
+
+                bitmap = page.render(scale=eff_scale)
+                pil_img = bitmap.to_pil()
+                bitmap.close()
+                page.close()
+
+                photo = ImageTk.PhotoImage(pil_img)
+                pdf_state["photo"] = photo
+                pdf_state["img_id"] = pdf_canvas.create_image(8, 8, anchor="nw", image=photo)
+                pdf_state["total_h"] = pil_img.height + 16
+                pdf_canvas.configure(scrollregion=(0, 0, pil_img.width + 16, pdf_state["total_h"]))
+                if ajustar:
+                    pdf_canvas.xview_moveto(0.0)
+                    pdf_canvas.yview_moveto(0.0)
+
+            var_pdf_pg.set(str(pdf_state["page"] + 1))
+            lbl_pdf_tot.configure(text="/ %d" % pdf_state["total"])
+            lbl_pdf_zoom.configure(text="%d%%" % int(round(pdf_state["zoom"] * 100)))
+        except Exception as e:
+            _log("Erro render PDF: " + traceback.format_exc())
+            lbl_status.configure(text="Erro ao renderizar PDF: %s" % str(e)[:34], fg="#dc2626")
+
+    def _ir_para_pagina_pdf(event=None):
+        if pdf_state["doc"] is None or pdf_state["total"] <= 0:
+            var_pdf_pg.set("0")
+            return
+        txt = (var_pdf_pg.get() or "").strip()
+        try:
+            num = int(txt)
+        except Exception:
+            var_pdf_pg.set(str(pdf_state["page"] + 1))
+            return
+        alvo = max(1, min(pdf_state["total"], num)) - 1
+        var_pdf_pg.set(str(alvo + 1))
+        if pdf_state["modo"] == "rolar":
+            pdf_state["page"] = alvo
+            _rolar_ate_pagina(alvo)
+        elif alvo != pdf_state["page"]:
+            pdf_state["page"] = alvo
+            _render_pagina_pdf(ajustar=True)
+        pdf_canvas.focus_set()
+
+    ent_pdf_pg.bind("<Return>", _ir_para_pagina_pdf)
+    ent_pdf_pg.bind("<FocusOut>", _ir_para_pagina_pdf)
+    ent_pdf_pg.bind("<FocusIn>", lambda e: ent_pdf_pg.select_range(0, "end"))
+
+    def _mudar_pagina_pdf(delta):
+        if pdf_state["doc"] is None or pdf_state["total"] <= 0:
+            return
+        novo = max(0, min(pdf_state["total"] - 1, pdf_state["page"] + delta))
+        if novo != pdf_state["page"]:
+            pdf_state["page"] = novo
+            var_pdf_pg.set(str(novo + 1))
+            if pdf_state["modo"] == "rolar":
+                _rolar_ate_pagina(novo)
+            else:
+                _render_pagina_pdf(ajustar=True)
+
+    def _set_zoom_pdf(z, ajustar=False):
+        if pdf_state["doc"] is None:
+            return
+        pdf_state["zoom"] = max(0.35, min(6.0, float(z)))
+        _render_pagina_pdf(ajustar=ajustar)
+
+    def _mudar_zoom_pdf(fator):
+        if pdf_state["doc"] is None:
+            return
+        _set_zoom_pdf(pdf_state["zoom"] * fator, ajustar=False)
+
+    def _selecionar_e_abrir_pdf():
+        from tkinter import filedialog
+        pdfium, _ = _garantir_pdfium()
+        if pdfium is None:
+            return
+        estado["em_dialogo"] = True
+        try:
+            caminho = filedialog.askopenfilename(
+                parent=root,
+                title="Selecionar arquivo PDF para fixar na lateral",
+                filetypes=[("Arquivos PDF", "*.pdf"), ("Todos os arquivos", "*.*")],
+            )
+        finally:
+            estado["em_dialogo"] = False
+        if not caminho or not os.path.isfile(caminho):
+            return
+        try:
+            with open(caminho, "rb") as f:
+                raw_bytes = f.read()
+            if pdf_state["doc"] is not None:
+                try:
+                    pdf_state["doc"].close()
+                except Exception:
+                    pass
+            doc = pdfium.PdfDocument(raw_bytes)
+            pdf_state["doc"] = doc
+            pdf_state["path"] = caminho
+            pdf_state["page"] = 0
+            pdf_state["total"] = len(doc)
+            pdf_state["zoom"] = 1.0
+            nm = os.path.basename(caminho)
+            if len(nm) > 34:
+                nm = nm[:31] + "..."
+            lbl_pdf_nome.configure(text=nm)
+            pdf_empty.place_forget()
+            lbl_status.configure(text="PDF fixado: %s (%d pg)" % (nm, len(doc)), fg=C_ACCENT)
+            root.after(40, lambda: _render_pagina_pdf(ajustar=True))
+        except Exception as e:
+            _log("Erro abrir PDF: " + traceback.format_exc())
+            lbl_status.configure(text="Nao foi possivel abrir o PDF.", fg="#dc2626")
+
+    btn_pdf_abrir.configure(command=_selecionar_e_abrir_pdf)
+    btn_pdf_empty_open.configure(command=_selecionar_e_abrir_pdf)
+
+    # Pan por arraste no canvas + zoom na roda do mouse
+    def _pdf_drag_start(event):
+        pdf_canvas.scan_mark(event.x, event.y)
+
+    def _pdf_drag_move(event):
+        pdf_canvas.scan_dragto(event.x, event.y, gain=1)
+        _atualizar_pagina_pelo_scroll()
+
+    def _pdf_mousewheel(event):
+        if pdf_state["doc"] is None:
+            return
+        if event.state & 0x0004:  # Ctrl + scroll -> zoom
+            _mudar_zoom_pdf(1.18 if event.delta > 0 else 0.85)
+        elif event.state & 0x0001:  # Shift + scroll -> horizontal
+            pdf_canvas.xview_scroll(-1 if event.delta > 0 else 1, "units")
+        else:
+            pdf_canvas.yview_scroll(-3 if event.delta > 0 else 3, "units")
+            _atualizar_pagina_pelo_scroll()
+
+    pdf_canvas.bind("<ButtonPress-1>", _pdf_drag_start)
+    pdf_canvas.bind("<B1-Motion>", _pdf_drag_move)
+    pdf_canvas.bind("<MouseWheel>", _pdf_mousewheel)
+
+    # ==========================================================================
     # NAVEGACAO ENTRE TELAS
     # ==========================================================================
-    todas_views = {"home": ("G3 Plugins", view_home), "formas": ("Fôrmas", view_formas)}
+    todas_views = {
+        "home": ("G3 Plugins", view_home),
+        "formas": ("Fôrmas", view_formas),
+        "pdf": ("Visualizar PDF", view_pdf),
+    }
     todas_views.update(views_simples)
 
     def _navegar(tela):
@@ -1089,6 +1491,14 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         if tela == "formas":
             btn_exec.pack(side="right")
             _atualizar_botoes_formas()
+
+        estado["ultimo_geom"] = None
+        root.after(10, lambda: _atualizar_geometria())
+
+        if tela == "pdf" and pdf_state["doc"] is None:
+            root.after(120, _selecionar_e_abrir_pdf)
+        elif tela == "pdf" and pdf_state["doc"] is not None:
+            root.after(60, lambda: _render_pagina_pdf(ajustar=False))
 
     btn_voltar.configure(command=lambda: _navegar("home"))
     _navegar("home")
@@ -1110,7 +1520,8 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
             sw = root.winfo_screenwidth()
             sh = root.winfo_screenheight()
             if estado["expandido"]:
-                w, h = PANEL_W, min(780, sh - 120)
+                w = estado.get("pdf_largura", 520) if estado["tela"] == "pdf" else PANEL_W
+                h = min(780, sh - 120)
                 x, y = sw - w - 12, (sh - h) // 2
             else:
                 w, h = TAB_W, TAB_H
@@ -1153,6 +1564,9 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
             if owner == hwnd:
                 eag_ou_eu_em_foco = True
 
+        if estado.get("em_dialogo"):
+            return
+
         if minimizado or not eag_ou_eu_em_foco:
             if estado["visivel"]:
                 root.withdraw()
@@ -1176,7 +1590,7 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
         l, t, r, b = rc
         eag_h = max(300, b - t)
         if estado["expandido"]:
-            w = PANEL_W
+            w = estado.get("pdf_largura", 520) if estado["tela"] == "pdf" else PANEL_W
             h = max(560, min(780, eag_h - 150))
             x = r - w - 10
             y = t + 104
