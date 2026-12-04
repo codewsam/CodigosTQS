@@ -365,9 +365,36 @@ def re_criar_cota_ipocot(dwg, cota_dict, novo_texto):
     except Exception:
         return False
 
+    # Detecta se a cota original e inclinada/alinhada (angulo fora de 0/90/180 graus)
+    ang_txt_mod = float(cota_dict.get("ang", 0.0)) % 180.0
+    eh_inclinada = (min(ang_txt_mod, 180.0 - ang_txt_mod) > 2.0) and (abs(ang_txt_mod - 90.0) > 2.0)
+
     try:
         dwg.dim.dimtxu = str(novo_texto)
-        if orient == "H":
+        if eh_inclinada:
+            # Encontra o ponto medio da linha de cota original (paralela ao texto) para manter posicao exata
+            x3 = float(cota_dict.get("x", 0.5 * (pt1[0] + pt2[0])))
+            y3 = float(cota_dict.get("y", 0.5 * (pt1[1] + pt2[1])))
+            melhor_comp = -1.0
+            for ln in cota_dict.get("lines", []):
+                lx1, ly1, lx2, ly2 = float(ln[1]), float(ln[2]), float(ln[3]), float(ln[4])
+                comp = math.hypot(lx2 - lx1, ly2 - ly1)
+                if comp < 2.0:
+                    continue
+                ang_ln = math.degrees(math.atan2(ly2 - ly1, lx2 - lx1)) % 180.0
+                diff_ang = min(abs(ang_ln - ang_txt_mod), 180.0 - abs(ang_ln - ang_txt_mod))
+                if diff_ang <= 3.0 and comp > melhor_comp:
+                    melhor_comp = comp
+                    x3 = 0.5 * (lx1 + lx2)
+                    y3 = 0.5 * (ly1 + ly2)
+
+            ang_pts = math.degrees(math.atan2(pt2[1] - pt1[1], pt2[0] - pt1[0])) % 180.0
+            diff_pts = min(abs(ang_pts - ang_txt_mod), 180.0 - abs(ang_pts - ang_txt_mod))
+            if diff_pts <= 2.5:
+                dwg.dim.DimAligned(pt1[0], pt1[1], pt2[0], pt2[1], x3, y3)
+            else:
+                dwg.dim.DimInclined(pt1[0], pt1[1], pt2[0], pt2[1], x3, y3, ang_txt_mod)
+        elif orient == "H":
             dwg.dim.DimHorizontal(pt1[0], pt1[1], pt2[0], pt2[1], 0.5 * (pt1[0] + pt2[0]), pos_linha)
         else:
             dwg.dim.DimVertical(pt1[0], pt1[1], pt2[0], pt2[1], pos_linha, 0.5 * (pt1[1] + pt2[1]))
@@ -3058,11 +3085,18 @@ def cmd_arredondar_cotas(eag, tqsjan):
         total = aplicar_arredondamento_cotas(dwg, cotas_alvo=cotas_ipocot)
         if total > 0:
             tqsjan.Regen()
-            eag.msg.Print("G3 Plugins: %d cota(s) arredondada(s) com sucesso!" % total)
-            eag.msg.PrintStatus("%d cota(s) arredondada(s)!" % total)
+            eag.msg.Print("G3 Plugins: Cotas arredondadas! (%d cota(s))" % total)
+            eag.msg.PrintStatus("Cotas arredondadas! (%d)" % total)
+            msg_popup = "Cotas arredondadas!\n\n%d cota(s) atualizada(s)." % total
         else:
-            eag.msg.Print("G3 Plugins: Todas as cotas ja estao arredondadas.")
-            eag.msg.PrintStatus("Nenhuma cota precisou ser arredondada.")
+            eag.msg.Print("G3 Plugins: Cotas arredondadas! (todas ja estavam no padrao)")
+            eag.msg.PrintStatus("Cotas arredondadas!")
+            msg_popup = "Cotas arredondadas!\n\nTodas as cotas já estavam no padrão."
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, msg_popup, "G3 Plugins - Cotas", 0x40040)
+        except Exception:
+            pass
     except Exception as e:
         try:
             TQSUtil.ShowException(e)
@@ -3073,3 +3107,10 @@ def cmd_arredondar_cotas(eag, tqsjan):
 def meucmd(eag, tqsjan):
     """Entry point padrao quando chamado diretamente."""
     cmd_criar_cotas(eag, tqsjan)
+
+
+try:
+    import g3_undo as _g3_undo
+    cmd_arredondar_cotas = _g3_undo.wrap_comando("Arredondar Valor Cota", cmd_arredondar_cotas)
+except Exception:
+    pass

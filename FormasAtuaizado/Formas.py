@@ -25,7 +25,9 @@ import inversoes
 import corrigir_vazios
 import mudanca_secao_pilares
 import pilares_poligonais
+import detalhe_eixo_pilar
 import tabelas_formas
+import g3_undo
 import cotas_helper
 import anti_sobreposicao
 import organizar
@@ -113,6 +115,13 @@ def cmd_detalhe_pilares_poligonais(eag, tqsjan):
     importlib.reload(cotas_helper)
     importlib.reload(pilares_poligonais)
     pilares_poligonais.cmd_detalhe_pilares_poligonais(eag, tqsjan)
+
+
+def cmd_detalhe_eixo_pilar(eag, tqsjan):
+    """Detecta pilares com excentricidade < 5 cm ao eixo, marca na planta e gera detalhes circulares ao lado."""
+    importlib.reload(cotas_helper)
+    importlib.reload(detalhe_eixo_pilar)
+    detalhe_eixo_pilar.cmd_detalhe_eixo_pilar(eag, tqsjan)
 
 
 def abrir_tela_formas():
@@ -762,6 +771,7 @@ def abrir_tela_formas():
             "inverter_e_organizar",
             "mudanca_secao_pilares",
             "pilares_poligonais",
+            "detalhe_eixo_pilar",
             "criar_cotas"
         ];
 
@@ -789,6 +799,10 @@ def abrir_tela_formas():
             "pilares_poligonais": {{
                 titulo: "Pilares Poligonais",
                 desc: "Detecta pilares poligonais (L, U, T, etc.) com ponto de CG (N\u00edvel 242), copia para a lateral em quadro organizado e gera toda a cotagem construtiva."
+            }},
+            "detalhe_eixo_pilar": {{
+                titulo: "Detalhe Eixo Pilar",
+                desc: "Detecta pilares com excentricidade menor que 5 cm em rela\u00e7\u00e3o ao eixo estrutural, marca na planta e gera os detalhes circulares ampliados (DET. \"A\", \"B\"...) ao lado."
             }}
         }};
 
@@ -1135,6 +1149,18 @@ def abrir_tela_formas():
                                 </div>
                                 <div class="item-check">&#10003;</div>
                             </button>
+
+                            <button id="btn-detalhe_eixo_pilar" class="menu-item"
+                                onmouseover="mostrarPreview('detalhe_eixo_pilar')"
+                                onclick="alternarItem('detalhe_eixo_pilar', this)"
+                                ondblclick="executarUnica('detalhe_eixo_pilar')">
+                                <div class="item-icon">&#8853;</div>
+                                <div class="item-body">
+                                    <div class="item-title">Detalhe Eixo Pilar</div>
+                                    <div class="item-sub"></div>
+                                </div>
+                                <div class="item-check">&#10003;</div>
+                            </button>
                         </div>
                     </div>
 
@@ -1279,6 +1305,20 @@ def abrir_tela_formas():
                     pass
 
 
+def _capturar_snapshot_dwg(dwg):
+    return g3_undo.capturar_snapshot(dwg)
+
+
+def _registrar_diff_undo(dwg, tqsjan, snap_antes, rotulo):
+    return g3_undo.registrar_diff(dwg, tqsjan, snap_antes, rotulo)
+
+
+def cmd_desfazer_ultimo(eag, tqsjan):
+    """Desfaz integralmente tudo o que o ultimo plugin G3 fez em 1 clique."""
+    importlib.reload(g3_undo)
+    g3_undo.desfazer_ultimo(eag, tqsjan)
+
+
 def meucmd(eag, tqsjan):
     """Entry point principal de Formas: executa fila do Painel Lateral ou abre a tela principal."""
     import time
@@ -1315,6 +1355,19 @@ def meucmd(eag, tqsjan):
     pasta_dat = payload.get("pasta_dat") or ""
     pavimento = payload.get("pavimento") or ""
 
+    # Comando especial: Desfazer tudo que o ultimo plugin fez
+    if acoes == ["desfazer_ultimo"] and not tabelas:
+        cmd_desfazer_ultimo(eag, tqsjan)
+        return
+
+    # Captura snapshot antes da execucao para permitir desfazer 100% em 1 clique
+    dwg = tqsjan.dwg
+    snap_antes = None
+    try:
+        snap_antes = _capturar_snapshot_dwg(dwg)
+    except Exception:
+        snap_antes = None
+
     mapa_acoes = {
         "linha_de_corte": cmd_linha_de_corte,
         "criar_cotas": cmd_criar_cotas,
@@ -1322,11 +1375,14 @@ def meucmd(eag, tqsjan):
         "inverter_e_organizar": cmd_inverter_e_organizar,
         "mudanca_secao_pilares": cmd_detalhe_mudanca_secao_pilares,
         "pilares_poligonais": cmd_detalhe_pilares_poligonais,
+        "detalhe_eixo_pilar": cmd_detalhe_eixo_pilar,
     }
+    executadas = []
     for acao in acoes:
         fn = mapa_acoes.get(acao)
         if fn is not None:
             fn(eag, tqsjan)
+            executadas.append(acao)
 
     if tabelas:
         importlib.reload(tabelas_formas)
@@ -1335,6 +1391,13 @@ def meucmd(eag, tqsjan):
             pasta_edificio_manual=pasta_dat,
             pavimento_manual=pavimento,
         )
+        executadas.append("tabelas")
+
+    if snap_antes is not None and executadas:
+        try:
+            _registrar_diff_undo(dwg, tqsjan, snap_antes, ", ".join(executadas))
+        except Exception:
+            pass
 
 
 if __name__ == "__main__":

@@ -1905,3 +1905,10 @@ def meucmd(eag, tqsjan):
 
     tqsjan.ZoomTotal()
     tqsjan.Regen()
+
+
+try:
+    import g3_undo as _g3_undo
+    meucmd = _g3_undo.wrap_comando("Desenhar Escada", meucmd)
+except Exception:
+    pass

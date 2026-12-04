@@ -288,6 +288,52 @@ def _encontrar_menu_id(hwnd_eag, nome_item):
     return _buscar_sub(hmenu, em_g3=False)
 
 
+def _encontrar_menu_id_global(hwnd_eag, prefixo_item):
+    """Localiza o ID Win32 de um item em qualquer menu do EAG (ex: Editar -> Desfazer)."""
+    hmenu = _user32.GetMenu(hwnd_eag)
+    if not hmenu:
+        return None
+    alvo = _norm_txt(prefixo_item)
+
+    def _buscar_todos(menu_h):
+        cnt = _user32.GetMenuItemCount(menu_h)
+        if cnt <= 0:
+            return None
+        for i in range(cnt):
+            s = _norm_txt(_get_menu_string(menu_h, i))
+            # Remove atalho apos TAB (ex: "desfazer\tctrl+z" -> "desfazer")
+            s_base = s.split("\t", 1)[0].strip()
+            sub = _user32.GetSubMenu(menu_h, i)
+            if sub:
+                achou = _buscar_todos(sub)
+                if achou is not None:
+                    return achou
+            else:
+                if s_base == alvo or s_base.startswith(alvo + " "):
+                    mid = _user32.GetMenuItemID(menu_h, i)
+                    if mid and mid != 0xFFFFFFFF:
+                        return int(mid)
+        return None
+
+    return _buscar_todos(hmenu)
+
+
+def _enviar_ctrl_z(hwnd_eag):
+    """Foca a janela do EAG e envia o atalho Ctrl+Z via Win32 keybd_event."""
+    try:
+        _user32.SetForegroundWindow(hwnd_eag)
+    except Exception:
+        pass
+    time.sleep(0.05)
+    VK_CONTROL = 0x11
+    VK_Z = 0x5A
+    KEYEVENTF_KEYUP = 0x0002
+    _user32.keybd_event(VK_CONTROL, 0, 0, 0)
+    _user32.keybd_event(VK_Z, 0, 0, 0)
+    _user32.keybd_event(VK_Z, 0, KEYEVENTF_KEYUP, 0)
+    _user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
+
+
 def _extrair_nome_desenho(titulo_eag):
     """Extrai o nome do DWG atual a partir do titulo da janela do EAG."""
     if not titulo_eag:
@@ -322,6 +368,8 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
          "Detecta pilares com redução de seção, agrupa iguais e desenha o quadro lateral ampliado em escala 1:25."),
         ("pilares_poligonais", "Pilares Poligonais", "Detalhe construtivo e cotas do CG",
          "Detecta pilares poligonais (L, U, T, etc.) com ponto de CG (Nível 242), copia para a lateral em quadro organizado e cota todas as faces."),
+        ("detalhe_eixo_pilar", "Detalhe Eixo Pilar", "Excentricidades < 5 cm ao eixo",
+         "Detecta pilares com excentricidade menor que 5 cm em relação ao eixo, marca na planta e gera os detalhes circulares ampliados (DET. \"A\", \"B\"...) ao lado."),
         ("criar_cotas", "Criar Cotas", "Geral, pilares, contorno e detalhes",
          "Abre o painel de cotagem para Cota de Pilar, Cota Geral em 3 camadas e Cotar Detalhe."),
     ]
@@ -574,10 +622,44 @@ def executar_daemon(hwnd_inicial=0, modo_preview=False):
     btn_rec = tk.Button(
         btn_row, text="Recolher", command=_recolher,
         bg=C_WHITE, fg=C_MUTED, activebackground=C_CARD_HOVER, activeforeground=C_TEXT,
-        relief="flat", bd=0, padx=14, pady=6, font=("Segoe UI", 9, "bold"), cursor="hand2",
+        relief="flat", bd=0, padx=12, pady=6, font=("Segoe UI", 9, "bold"), cursor="hand2",
         highlightthickness=1, highlightbackground=C_BORDER
     )
     btn_rec.pack(side="left")
+
+    def _desfazer_ultima_acao():
+        if modo_preview:
+            lbl_status.configure(text="Preview: Desfazer último plugin", fg=C_ACCENT)
+            return
+        hwnd = estado["hwnd_eag"] or _buscar_hwnd_eag_ativo()
+        if not hwnd or not _user32.IsWindow(hwnd):
+            lbl_status.configure(text="Abra um desenho no TQS EAG primeiro.", fg="#dc2626")
+            return
+        menu_id = _encontrar_menu_id(hwnd, "Formas")
+        if not menu_id:
+            lbl_status.configure(text="Item 'Formas' nao encontrado no menu G3.", fg="#dc2626")
+            return
+        try:
+            with open(FILA_FILE, "w", encoding="utf-8") as f:
+                json.dump({"acoes": ["desfazer_ultimo"], "tabelas": [], "ts": time.time()}, f)
+            lbl_status.configure(text="Desfazendo último plugin no TQS...", fg=C_ACCENT)
+            root.update_idletasks()
+            try:
+                _user32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+            _user32.PostMessageW(hwnd, _WM_COMMAND, menu_id, 0)
+        except Exception as e:
+            _log("Erro ao desfazer: " + traceback.format_exc())
+            lbl_status.configure(text="Erro ao desfazer: %s" % str(e)[:36], fg="#dc2626")
+
+    btn_undo = tk.Button(
+        btn_row, text="↶ Desfazer", command=_desfazer_ultima_acao,
+        bg=C_WHITE, fg=C_ACCENT, activebackground=C_CARD_HOVER, activeforeground=C_ACCENT_DARK,
+        relief="flat", bd=0, padx=11, pady=6, font=("Segoe UI", 9, "bold"), cursor="hand2",
+        highlightthickness=1, highlightbackground=C_BORDER
+    )
+    btn_undo.pack(side="left", padx=(6, 0))
 
     btn_exec = tk.Button(
         btn_row, text="Executar",

@@ -161,6 +161,11 @@ def _desenhar_chamada_planta(dwg, px, py, letra, orient, dist):
     dwg.draw.Text(x_end + 4.0, y_elbow + 5.0, 15.0, 0.0, 'DET"%s"' % letra)
 
 
+def _chave_num_pilar(nome):
+    nums = re.findall(r"\d+", nome or "")
+    return (int(nums[0]) if nums else 999999, nome or "")
+
+
 def _desenhar_detalhe_circular(dwg, cx, cy, letra, item, r_ext=130.0):
     """
     Replica literalmente o padrao visual de DET. "A" (eixo H) e DET. "B" (eixo V) do DWG de referencia:
@@ -169,13 +174,13 @@ def _desenhar_detalhe_circular(dwg, cx, cy, letra, item, r_ext=130.0):
       - Eixo principal (nivel 205, estilo 4) + bolha ciano (nivel 28, cor 4, r=25) + texto branco (nivel 29, cor 7, h=15)
       - Eixo do pilar paralelo deslocado 10.0 no lado exato da excentricidade (+ ou -)
       - Cota ampliada com ticks a 45 graus (nivel 221, cor 11) + numero real h=20 horizontal (nivel 216, cor 3)
-      - Seta/chamada verde (nivel 216, cor 3) indicando EIXO PILAR e (Pxx)
+      - Seta/chamada verde (nivel 216, cor 3) indicando EIXO PILAR e (Pxx) — empilhando multiplos pilares quando agrupados
     """
     orient = item["orient"]
     nome_eixo = item["eixo"]
-    nome_pilar = item["pilar"]
+    pilares_lista = item.get("pilares") or [item["pilar"]]
     dist = item["dist"]  # sinal real: + cima/direita, - baixo/esquerda
-    txt_val = _formatar_cm(dist)
+    txt_val = item.get("txt_val") or _formatar_cm(dist)
     sinal = 1.0 if dist >= 0.0 else -1.0
     gap = 10.0 * sinal  # exata separacao visual de 10.0 do DWG de referencia mantendo a orientacao real!
     r_bolha = 25.0
@@ -237,14 +242,15 @@ def _desenhar_detalhe_circular(dwg, cx, cy, letra, item, r_ext=130.0):
         y_val = (y_pil - 22.0) if sinal < 0 else (y_pil + 6.0)
         dwg.draw.Text(cx + 42.0, y_val, 20.0, 0.0, txt_val)
 
-        # Chamada em L ligada na linha do EIXO PILAR -> (Pxx) em cima e EIXO PILAR em baixo
+        # Chamada em L ligada na linha do EIXO PILAR -> (Pxx) em cima (empilhados se houver varios) e EIXO PILAR em baixo
         x_anc = cx + 32.0
         y_lin = (y_pil - 58.0) if sinal < 0 else (y_pil + 58.0)
         x_esq = cx - 68.0
         dwg.draw.Line(x_anc, y_pil, x_anc, y_lin)
         dwg.draw.Line(x_anc, y_lin, x_esq, y_lin)
-        dwg.draw.Text(x_esq + 16.0, y_lin + 4.0, 10.0, 0.0, "(%s)" % nome_pilar)
         dwg.draw.Text(x_esq + 2.0, y_lin - 14.0, 10.0, 0.0, "EIXO PILAR")
+        for i_p, nm_p in enumerate(pilares_lista):
+            dwg.draw.Text(x_esq + 16.0, y_lin + 4.0 + i_p * 14.0, 10.0, 0.0, "(%s)" % nm_p)
     else:
         # --- EIXO PRINCIPAL VERTICAL (ex: DET. "B", Eixo 4) ---
         x_eixo = cx + (-5.0 if sinal > 0 else 5.0)
@@ -291,20 +297,22 @@ def _desenhar_detalhe_circular(dwg, cx, cy, letra, item, r_ext=130.0):
         else:
             dwg.draw.Text(x_pil - 14.0 - len(txt_val) * 18.0, y_dim + 10.0, 20.0, 0.0, txt_val)
 
-        # Seta verde apontando para a linha do EIXO PILAR -> EIXO PILAR em cima e (Pxx) em baixo
+        # Seta verde apontando para a linha do EIXO PILAR -> EIXO PILAR em cima e (Pxx) empilhados em baixo
         y_lin = cy - 38.0
         if sinal > 0:
             x_end = x_pil + 108.0
             dwg.draw.Line(x_pil, y_lin, x_end, y_lin)
             _desenhar_seta_pequena(dwg, x_pil, y_lin, 1.0, 0.0, lvl=216, col=3, comp=10.0, abertura=3.0)
             dwg.draw.Text(x_pil + 14.0, y_lin + 4.0, 10.0, 0.0, "EIXO PILAR")
-            dwg.draw.Text(x_pil + 36.0, y_lin - 14.0, 10.0, 0.0, "(%s)" % nome_pilar)
+            for i_p, nm_p in enumerate(pilares_lista):
+                dwg.draw.Text(x_pil + 30.0, y_lin - 14.0 - i_p * 14.0, 10.0, 0.0, "(%s)" % nm_p)
         else:
             x_end = x_pil - 108.0
             dwg.draw.Line(x_pil, y_lin, x_end, y_lin)
             _desenhar_seta_pequena(dwg, x_pil, y_lin, -1.0, 0.0, lvl=216, col=3, comp=10.0, abertura=3.0)
             dwg.draw.Text(x_end + 4.0, y_lin + 4.0, 10.0, 0.0, "EIXO PILAR")
-            dwg.draw.Text(x_end + 22.0, y_lin - 14.0, 10.0, 0.0, "(%s)" % nome_pilar)
+            for i_p, nm_p in enumerate(pilares_lista):
+                dwg.draw.Text(x_end + 18.0, y_lin - 14.0 - i_p * 14.0, 10.0, 0.0, "(%s)" % nm_p)
 
 
 def cmd_detalhe_eixo_pilar(eag, tqsjan):
@@ -443,8 +451,8 @@ def cmd_detalhe_eixo_pilar(eag, tqsjan):
             return melhor_l
 
         # Coleta textos numericos de cota na planta (niveis 216/221) com valor < 5.0 cm
-        # para confirmar que o pilar realmente possui cota de excentricidade naquele eixo
-        cotas_pequenas = []
+        # para confirmar a excentricidade E puxar exatamente o texto arredondado exibido na planta
+        cotas_pequenas = []  # (tx, ty, val_float, txt_orig)
         for lvl, col, h, tx, ty, txt in txts_all:
             if lvl in (216, 221) and planta_xmin <= tx <= planta_xmax and planta_ymin <= ty <= planta_ymax:
                 s_num = txt.replace(",", ".").strip()
@@ -452,17 +460,27 @@ def cmd_detalhe_eixo_pilar(eag, tqsjan):
                     try:
                         val_c = float(s_num)
                         if 0.1 <= val_c < 4.95:
-                            cotas_pequenas.append((tx, ty, val_c))
+                            cotas_pequenas.append((tx, ty, val_c, s_num))
                     except Exception:
                         pass
 
-        def _tem_cota_na_planta(px_ref, py_ref, val_abs):
+        def _buscar_cota_na_planta(px_ref, py_ref, val_abs):
+            """Retorna (encontrou, txt_cota) puxando o valor ja arredondado da planta (tolerancia 0.55 cm)."""
             if not cotas_pequenas:
-                return True  # Fallback se a planta ainda nao tiver cotas de eixo
-            for cx_t, cy_t, vc in cotas_pequenas:
-                if abs(vc - val_abs) <= 0.25 and math.hypot(cx_t - px_ref, cy_t - py_ref) <= 130.0:
-                    return True
-            return False
+                return (True, _formatar_cm(val_abs))
+            melhor_txt = None
+            melhor_score = 1e9
+            for cx_t, cy_t, vc, txt_s in cotas_pequenas:
+                dv = abs(vc - val_abs)
+                dd = math.hypot(cx_t - px_ref, cy_t - py_ref)
+                if dv <= 0.55 and dd <= 130.0:
+                    score = dd + dv * 40.0
+                    if score < melhor_score:
+                        melhor_score = score
+                        melhor_txt = _formatar_cm(vc)
+            if melhor_txt is not None:
+                return (True, melhor_txt)
+            return (False, "")
 
         # 3. Detecta todos os pilares com excentricidade 0.1 <= |dist| < 4.95 cm
         # Filtra pilares validos dentro da planta principal
@@ -511,64 +529,89 @@ def cmd_detalhe_eixo_pilar(eag, tqsjan):
             for yh, ex1, ex2 in eixos_h:
                 if (ex1 - 60.0) <= cx <= (ex2 + 60.0) and (bx[1] - 5.0) <= yh <= (bx[3] + 5.0):
                     dy = cy - yh
-                    if 0.1 <= abs(dy) < 4.95 and _tem_cota_na_planta(cx, yh, abs(dy)):
-                        ne = _nome_do_eixo("H", yh)
-                        chave = ("H", ne, round(cx / 30.0), round(yh / 30.0), round(dy, 1))
-                        if chave not in chaves_vistas:
-                            chaves_vistas.add(chave)
-                            itens.append({
-                                "pilar": nm_pil,
-                                "orient": "H",
-                                "eixo": ne,
-                                "dist": dy,
-                                "px": cx,
-                                "py": yh,
-                            })
+                    if 0.1 <= abs(dy) < 4.95:
+                        achou_c, txt_c = _buscar_cota_na_planta(cx, yh, abs(dy))
+                        if achou_c:
+                            ne = _nome_do_eixo("H", yh)
+                            chave = ("H", ne, round(cx / 30.0), round(yh / 30.0), txt_c)
+                            if chave not in chaves_vistas:
+                                chaves_vistas.add(chave)
+                                itens.append({
+                                    "pilar": nm_pil,
+                                    "orient": "H",
+                                    "eixo": ne,
+                                    "dist": dy,
+                                    "txt_val": txt_c,
+                                    "px": cx,
+                                    "py": yh,
+                                })
 
             # Verifica eixos verticais que efetivamente passam pelo pilar
             for xv, ey1, ey2 in eixos_v:
                 if (ey1 - 60.0) <= cy <= (ey2 + 60.0) and (bx[0] - 5.0) <= xv <= (bx[2] + 5.0):
                     dx = cx - xv
-                    if 0.1 <= abs(dx) < 4.95 and _tem_cota_na_planta(xv, cy, abs(dx)):
-                        ne = _nome_do_eixo("V", xv)
-                        chave = ("V", ne, round(xv / 30.0), round(cy / 30.0), round(dx, 1))
-                        if chave not in chaves_vistas:
-                            chaves_vistas.add(chave)
-                            itens.append({
-                                "pilar": nm_pil,
-                                "orient": "V",
-                                "eixo": ne,
-                                "dist": dx,
-                                "px": xv,
-                                "py": cy,
-                            })
+                    if 0.1 <= abs(dx) < 4.95:
+                        achou_c, txt_c = _buscar_cota_na_planta(xv, cy, abs(dx))
+                        if achou_c:
+                            ne = _nome_do_eixo("V", xv)
+                            chave = ("V", ne, round(xv / 30.0), round(cy / 30.0), txt_c)
+                            if chave not in chaves_vistas:
+                                chaves_vistas.add(chave)
+                                itens.append({
+                                    "pilar": nm_pil,
+                                    "orient": "V",
+                                    "eixo": ne,
+                                    "dist": dx,
+                                    "txt_val": txt_c,
+                                    "px": xv,
+                                    "py": cy,
+                                })
 
         if not itens:
             eag.msg.Print("G3 Plugins [Detalhe Eixo Pilar]: Nenhum pilar com excentricidade menor que 5 cm encontrado.")
             return
 
         # Associa cada item a sua letra exata da planta (DET"A", DET"B", ...), se existir
-        usadas = set()
         for it in itens:
-            lt = _letra_na_planta(it["px"], it["py"])
-            it["letra"] = lt
-            if lt:
-                usadas.add(lt)
+            it["letra"] = _letra_na_planta(it["px"], it["py"])
 
-        # Para eventuais itens sem DET"..." na planta, atribui a proxima letra livre
-        itens_sem = [it for it in itens if not it["letra"]]
-        itens_sem.sort(key=lambda it: (-round(it["py"] / 150.0), it["px"]))
+        # Agrupa itens LITERALMENTE IDENTICOS: mesmo eixo, orientacao, lado/sinal e valor de cota
+        # (respeitando caso ja possuam letras DET"..." diferentes na planta)
+        grupos = []
+        mapa_grupos = {}
+        for it in itens:
+            sinal_int = 1 if it["dist"] >= 0.0 else -1
+            chave_grp = (it["eixo"], it["orient"], sinal_int, it["txt_val"], it["letra"])
+            if chave_grp in mapa_grupos:
+                grp = mapa_grupos[chave_grp]
+                if it["pilar"] not in grp["pilares"]:
+                    grp["pilares"].append(it["pilar"])
+            else:
+                grp = dict(it)
+                grp["pilares"] = [it["pilar"]]
+                mapa_grupos[chave_grp] = grp
+                grupos.append(grp)
+
+        for grp in grupos:
+            grp["pilares"].sort(key=_chave_num_pilar)
+
+        usadas = set(g["letra"] for g in grupos if g["letra"])
+
+        # Para eventuais grupos sem DET"..." na planta, atribui a proxima letra livre
+        grupos_sem = [g for g in grupos if not g["letra"]]
+        grupos_sem.sort(key=lambda g: (-round(g["py"] / 150.0), g["px"]))
         prox_idx = 0
-        for it in itens_sem:
+        for g in grupos_sem:
             while _letra_detalhe(prox_idx) in usadas:
                 prox_idx += 1
             lt = _letra_detalhe(prox_idx)
-            it["letra"] = lt
+            g["letra"] = lt
             usadas.add(lt)
             prox_idx += 1
 
         # Ordena em ordem alfabetica exata das letras (A, B, C, D, E, F, G...)
-        itens.sort(key=lambda it: (len(it["letra"]), it["letra"]))
+        grupos.sort(key=lambda g: (len(g["letra"]), g["letra"]))
+        itens = grupos
 
         # 4. Posicionamento dos circulos ampliados a direita do desenho (grade de 3 colunas)
         x_base = (dwg_xmax if dwg_xmax > float("-inf") else 0.0) + 240.0

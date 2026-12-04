@@ -2616,3 +2616,10 @@ def meucmd(eag, tqsjan):
         desenhar_distribuicao_escada_plissada(tqsjan.dwg, geo_plissada, dados_ferros)
         tqsjan.Regen()
         return
+
+
+try:
+    import g3_undo as _g3_undo
+    meucmd = _g3_undo.wrap_comando("Armar Escada", meucmd)
+except Exception:
+    pass
